@@ -247,19 +247,26 @@ mgu.run({
             logDiffs = [];
             logSnapshotCount = 0;
             logStartTime = Date.now();
-            logStatus = 'Snapshot: ' + addrs.length + ' ECU' + (addrs.length === 1 ? '' : 's') + '...';
+            logStatus = 'Snapshot: ECU 0/' + addrs.length + '...';
             changed();
 
             try {
-                await link.startLog(addrs);
+                await link.startLog(addrs, function (ecuDone, ecuTotal, snapCount) {
+                    logSnapshotCount = snapCount;
+                    logStatus = 'Snapshot: ECU ' + ecuDone + '/' + ecuTotal + ' (' + snapCount + ' DIDs)...';
+                    changed();
+                });
+                if (!logging) return;
                 logSnapshotCount = link.getLog().filter(function (e) { return e.type === 'snapshot'; }).length;
-                logStatus = 'Logging ' + addrs.length + ' ECU' + (addrs.length === 1 ? '' : 's') + ' (' + logSnapshotCount + ' DIDs)... perform an action, then stop.';
+                logStatus = 'Logging (' + logSnapshotCount + ' DIDs)... perform an action, then stop.';
                 changed();
+                var polling = false;
                 logPollTimer = setInterval(function () {
-                    if (!logging) return;
+                    if (!logging || polling) return;
+                    polling = true;
                     link.pollLog(addrs).catch(function (e) {
                         log.warn('poll log error: ' + e);
-                    }).then(function () { changed(); });
+                    }).then(function () { polling = false; changed(); });
                 }, 2000);
             } catch (e) {
                 logStatus = 'Log start error: ' + e.message;
