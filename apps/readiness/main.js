@@ -67,6 +67,7 @@ mgu.run({
                 stats: {},                 // warmups, dist (km), mins: since faults were cleared
                 types: {},                 // address -> unit type (DME8FF_R ...) or '' (22 F1 50 once; picks BMW texts)
                 faults: null,              // [{ code, text, system, systemName, unit, label, sev, bmw }] (see readFaults)
+                online: new Set(),         // ECU addresses that answered the broadcast 19 02 FF
                 readAt: 0, slowAt: 0, error: '',
                 probe: null,               // { rows: [{ section, label, req, detail, err }], step, done }
                 sweep: null,               // { hits: [{ did, hex, data, len }], step, done, ranges, total, scanned }
@@ -124,8 +125,20 @@ mgu.run({
         async function discover() {
             S.units = {};
             S.why = {};
-            for (const addr of ENGINES) {
-                // readiness itself first (some units don't list their PIDs), then the PIDs it has, asked the same way
+
+            // Step 1: broadcast 19 02 FF to discover all online ECUs (proven approach from Probe app)
+            if (!S.demo) {
+                const replies = await link.broadcastDiscover();
+                S.online = new Set(replies.keys());
+                log.info('broadcast: online ECUs: ' + (S.online.size ? Array.from(S.online).map((a) => a.toString(16)).join(', ') : 'none'));
+            } else {
+                S.online = new Set([0x12, 0x18]);
+            }
+
+            // Step 2: try readiness PIDs on engine units confirmed online (or all engines if broadcast found none)
+            const targets = ENGINES.filter((a) => S.online.has(a));
+            const tryEngines = targets.length ? targets : ENGINES;
+            for (const addr of tryEngines) {
                 const r = await pid(addr, 0x01, null);
                 if (!r || r.data.length < 4) continue;
                 const pids = new Set([0x01]);
@@ -142,7 +155,8 @@ mgu.run({
             const by = { uds: '22 F4xx', obd: '01', 'all-obd': '01 to all units', 'all-uds': '22 F4xx to all units' };
             Object.keys(S.units).forEach((a) => log.info('unit ' + Number(a).toString(16) + ': readiness by ' + by[S.units[a].via]));
             if (!S.units[0x12]) log.info('engine unit: no readiness (' + why(0x12) + ')');
-            return Object.keys(S.units).length > 0;
+            // success if any engine unit gives readiness OR if any ECU was found online (faults tab will still work)
+            return Object.keys(S.units).length > 0 || S.online.size > 0;
         }
 
         async function readReadiness() {
@@ -197,9 +211,10 @@ mgu.run({
          * ('crit' | 'warn'), bmw }. Kept as it was when no unit answered at all.
          */
         async function readFaults() {
-            // the engine unit(s) that give readiness; the engine unit anyway when none does (its fault memory still answers)
+            // the engine unit(s) that give readiness; fall back to broadcast-discovered engines, then 0x12
             const engines = Object.keys(S.units).map(Number);
-            const out = [], units = (engines.length ? engines : [0x12]).concat(S.gearbox ? [0x18] : []);
+            const fallback = engines.length ? engines : ENGINES.filter((a) => S.online.has(a));
+            const out = [], units = (fallback.length ? fallback : [0x12]).concat(S.gearbox ? [0x18] : []);
             let answered = false;
             await identify(units);
             for (const addr of units) {
@@ -258,7 +273,10 @@ mgu.run({
                     else { S.phase = 'noanswer'; S.readAt = now; }
                 }
                 if (S.phase === 'ok' && now - S.readAt >= READ_MS) {
-                    if (!(await readReadiness())) { S.phase = 'noanswer'; S.readAt = now; }
+                    if (Object.keys(S.units).length) {
+                        if (!(await readReadiness())) { S.phase = 'noanswer'; S.readAt = now; }
+                    }
+                    S.readAt = Date.now();
                     changed();
                 }
                 if (now - S.slowAt >= SLOW_MS) {

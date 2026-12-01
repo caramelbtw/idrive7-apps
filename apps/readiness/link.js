@@ -47,8 +47,10 @@ function check(target, sid, data) {
     if (!Array.isArray(data) || !data.every(byte)) throw new Error('read-only: bad request bytes');
     if (target === ALL) {
         const ok = (sid === 0x01 && data.length === 1 && PIDS.indexOf(data[0]) >= 0)
-            || (sid === 0x22 && data.length === 2 && data[0] === 0xF4 && PIDS.indexOf(data[1]) >= 0);
-        if (!ok) throw new Error('read-only: only 01 <PID> and 22 F4 <PID> may go to all units');
+            || (sid === 0x22 && data.length === 2 && data[0] === 0xF4 && PIDS.indexOf(data[1]) >= 0)
+            || (sid === 0x22 && data.length === 2 && data[0] === 0xF1 && data[1] === 0x50)
+            || (sid === 0x19 && data.length === 2 && data[0] === 0x02);
+        if (!ok) throw new Error('read-only: only 01 <PID>, 22 F4 <PID>, 22 F1 50 and 19 02 <mask> may go to all units');
         return;
     }
     if (!byte(target) || !UNITS[target]) throw new Error('read-only: unit ' + hx(target) + ' is not allowed');
@@ -111,6 +113,39 @@ class ReadinessLink {
     get failed() { return LINKS.get(this).error; }
     silent(target) { return (this.misses[target] || 0) >= this.silentAfter; }
     wake(target) { if (target === undefined) this.misses = {}; else delete this.misses[target]; }
+
+    /**
+     * Discover online ECUs using functional 19 02 FF broadcast — the same proven approach the Probe app uses.
+     * Returns Map(ecuAddress -> udsReply) of every ECU that answered.
+     */
+    async broadcastDiscover() {
+        const diag = LINKS.get(this);
+        this.log.info('broadcast: functional 19 02 FF to 0xDF (all ECUs)');
+        try {
+            const replies = await diag.functional(0x19, [0x02, 0xFF], { idleMs: 3000, maxMs: 15000 });
+            this.log.info('broadcast: ' + replies.size + ' ECUs responded');
+            return replies;
+        } catch (e) {
+            this.log.warn('broadcast failed: ' + e.message);
+            return new Map();
+        }
+    }
+
+    /**
+     * Read SGBD identification (22 F1 50) from one ECU — same as Probe's identify step.
+     * Returns the SGBD index hex string, or '' on failure.
+     */
+    async identifyEcu(target) {
+        const diag = LINKS.get(this);
+        try {
+            const r = await diag.physical(target, 0x22, [0xF1, 0x50], 3000,
+                (u) => (u[0] === 0x62 && u[1] === 0xF1 && u[2] === 0x50) || (u[0] === 0x7F && u[1] === 0x22));
+            if (r && r[0] === 0x62 && r.length >= 6) {
+                return ((r[3] << 16) | (r[4] << 8) | r[5]).toString(16).toUpperCase().padStart(6, '0');
+            }
+            return '';
+        } catch (e) { return ''; }
+    }
 
     /** Enter extended diagnostic session (10 03) on one ECU: true if accepted, false if refused or no answer. */
     async session(target) {
