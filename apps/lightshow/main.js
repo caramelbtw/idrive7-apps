@@ -10,6 +10,7 @@ var mgu = require('./kit/mgu');
 var G = require('./kit/gauges');
 var withAlpha = require('./kit/canvas').withAlpha;
 var S = require('./strobe');
+var Sheet = require('./kit/sheet');
 var CoderLink = require('./link').CoderLink;
 
 var fs = require('fs');
@@ -17,6 +18,18 @@ var path = require('path');
 
 var W = 1600, H = 520;
 var TABS = ['Patterns', 'Manual', 'Custom'];
+var THEME_IDS = ['m_red', 'm_tricolour', 'ice', 'amber'];
+var THEME_NAMES = { m_red: 'M Red', m_tricolour: 'M Tricolour', ice: 'Ice White', amber: 'Night Amber' };
+
+function contrastOn(hex) {
+    var c = hex.replace('#', '');
+    if (c.length === 3) c = c[0] + c[0] + c[1] + c[1] + c[2] + c[2];
+    var r = parseInt(c.substr(0, 2), 16) / 255;
+    var g = parseInt(c.substr(2, 2), 16) / 255;
+    var b = parseInt(c.substr(4, 2), 16) / 255;
+    var L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return L > 0.4 ? '#000000' : '#FFFFFF';
+}
 
 mgu.run({
     async start(ctx) {
@@ -58,6 +71,52 @@ mgu.run({
             activeElems = onElems || [];
             changed();
         };
+
+        /* ---- custom element names (persisted in dataDir, survives app updates) ---- */
+        var NAMES_FILE = path.join(ctx.dataDir, 'element_names.json');
+        var customNames = {};
+        var NAME_CHOICES = [
+            'Park L', 'Park R', 'Low L', 'Low R', 'DRL L', 'DRL R',
+            'High L', 'High R', 'Turn L', 'Turn R', 'Fog L', 'Fog R',
+            'Tail L', 'Tail R', 'Brake', 'Reverse', 'Rear Fog', 'Plate',
+            'Side Mkr L', 'Side Mkr R', 'Welcome L', 'Welcome R',
+            'Handle FL', 'Handle FR', 'Handle RL', 'Handle RR',
+            'Puddle L', 'Puddle R', 'Ground L', 'Ground R',
+            'Door L', 'Door R', 'Mirror L', 'Mirror R',
+            'Ambient L', 'Ambient R', 'Cornering L', 'Cornering R',
+            'Third Brake', 'Trunk', 'Interior',
+        ];
+
+        function loadNames() {
+            try {
+                var raw = fs.readFileSync(NAMES_FILE, 'utf8');
+                var obj = JSON.parse(raw);
+                if (obj && typeof obj === 'object' && !Array.isArray(obj)) customNames = obj;
+            } catch (e) { customNames = {}; }
+        }
+        function saveNames() {
+            try { fs.writeFileSync(NAMES_FILE, JSON.stringify(customNames, null, 2)); }
+            catch (e) { log.warn('save names: ' + e); }
+        }
+        loadNames();
+
+        function elemName(elem) {
+            if (customNames[elem]) return customNames[elem];
+            return S.ELEM_NAMES[elem] || ('Out 0x' + elem.toString(16).toUpperCase());
+        }
+        function setElemName(elem, name) {
+            if (name && name.trim()) {
+                customNames[elem] = name.trim();
+            } else {
+                delete customNames[elem];
+            }
+            saveNames();
+        }
+        function refreshDiscoveredNames() {
+            for (var i = 0; i < discovered.length; i++) {
+                discovered[i].name = elemName(discovered[i].elem);
+            }
+        }
 
         /* ---- custom configs ---- */
         var CONFIGS_FILE = path.join(ctx.dataDir, 'custom_configs.json');
@@ -124,6 +183,9 @@ mgu.run({
                     discovered = await S.probeElements(L, ioDid, log, function (n, total) {
                         diagLine = 'probing ' + n + '/' + total + '...'; changed();
                     });
+                    for (var di = 0; di < discovered.length; di++) {
+                        discovered[di].name = elemName(discovered[di].elem);
+                    }
                     sequencer.discovered = discovered;
                     sequencer.ioDid = ioDid;
                     diagLine = 'found ' + discovered.length + ' outputs'; changed();
@@ -338,14 +400,49 @@ mgu.run({
             cv.text('Max run', lx + 8, y + 14, 13, t.text); cv.text(maxLabel, rx, y + 14, 13, t.dim); y += lineH;
 
             y += 10;
-            cv.text('DISPLAY', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
+            cv.text('THEME', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
             y += 20;
-            var themeName = bdcVariant ? '' : '';
             var themeId = settings.get('theme') || 'm_tricolour';
-            var names = { m_red: 'M Red', m_tricolour: 'M Tricolour', ice: 'Ice White', amber: 'Night Amber' };
-            cv.text('Theme', lx + 8, y + 14, 13, t.text); cv.text(names[themeId] || themeId, rx, y + 14, 13, accent, { font: 'bold' }); y += lineH;
+            var optW = 140, optH = 32, optGap = 8;
+            for (var ti = 0; ti < THEME_IDS.length; ti++) {
+                var tid = THEME_IDS[ti];
+                var isCur = tid === themeId;
+                var optX = lx + 8 + ti * (optW + optGap);
+                var optBg = isCur ? accent : withAlpha(t.text, 0.06);
+                cv.roundRect(optX, y, optW, optH, 7, optBg);
+                if (isCur) cv.fillRect(optX, y + optH - 3, optW, 3, accent);
+                cv.text(THEME_NAMES[tid], optX + optW / 2, y + 20, 13, isCur ? contrastOn(accent) : t.dim, { align: 'center', font: isCur ? 'bold' : 'normal' });
+                settingsTaps.push({ id: 'theme_' + tid, x: optX, y: y, w: optW, h: optH });
+            }
 
-            cv.text('Change settings via the Settings button below', lx + 8, y + 20, 11, withAlpha(t.dim, 0.5));
+            if (discovered.length > 0) {
+                y += optH + 16;
+                cv.text('OUTPUTS', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
+                y += 16;
+                var nameW = 160, nameH = 26, nameGap = 4;
+                var cols = 3, colW = 500;
+                for (var oi = 0; oi < discovered.length; oi++) {
+                    var d = discovered[oi];
+                    var ocol = oi % cols;
+                    var orow = Math.floor(oi / cols);
+                    var ox = lx + 8 + ocol * colW;
+                    var oy = y + orow * (nameH + nameGap);
+                    var isCustom = !!customNames[d.elem];
+                    cv.text('0x' + d.elem.toString(16).toUpperCase(), ox, oy + 17, 10, t.dim);
+                    cv.roundRect(ox + 40, oy, nameW, nameH, 5, withAlpha(t.text, 0.06));
+                    cv.text(elemName(d.elem), ox + 48, oy + 17, 12, isCustom ? accent : t.text, { font: isCustom ? 'bold' : 'normal' });
+                    var renX = ox + 40 + nameW + 6, renW = 56;
+                    cv.roundRect(renX, oy, renW, nameH, 5, withAlpha(accent, 0.15));
+                    cv.text('RENAME', renX + renW / 2, oy + 17, 9, accent, { align: 'center', font: 'bold' });
+                    settingsTaps.push({ id: 'rename_' + d.elem, x: renX, y: oy, w: renW, h: nameH, elem: d.elem });
+                    if (isCustom) {
+                        var rstX = renX + renW + 4, rstW = 42;
+                        cv.roundRect(rstX, oy, rstW, nameH, 5, withAlpha(t.crit, 0.1));
+                        cv.text('RESET', rstX + rstW / 2, oy + 17, 9, t.crit, { align: 'center', font: 'bold' });
+                        settingsTaps.push({ id: 'resetname_' + d.elem, x: rstX, y: oy, w: rstW, h: nameH, elem: d.elem });
+                    }
+                }
+            }
         }
 
         /* -- patterns page -- */
@@ -377,13 +474,13 @@ mgu.run({
 
             var prevColor = previewing ? t.warn : withAlpha(t.text, 0.15);
             cv.roundRect(cx, 142, halfW, btnH, 8, prevColor);
-            cv.text(previewing ? 'STOP' : 'PREVIEW', cx + halfW / 2, 170, 14, previewing ? '#000' : t.text, { align: 'center', font: 'bold' });
+            cv.text(previewing ? 'STOP' : 'PREVIEW', cx + halfW / 2, 170, 14, previewing ? contrastOn(t.warn) : t.text, { align: 'center', font: 'bold' });
             ctrlTaps.push({ id: 'preview', x: cx, y: 142, w: halfW, h: btnH });
 
             var playX = cx + halfW + btnGap;
             var playColor = sequencer.running ? t.crit : accent;
             cv.roundRect(playX, 142, halfW, btnH, 8, playColor);
-            cv.text(sequencer.running ? 'STOP' : 'PLAY', playX + halfW / 2, 170, 14, '#FFFFFF', { align: 'center', font: 'bold' });
+            cv.text(sequencer.running ? 'STOP' : 'PLAY', playX + halfW / 2, 170, 14, contrastOn(playColor), { align: 'center', font: 'bold' });
             ctrlTaps.push({ id: 'play_stop', x: playX, y: 142, w: halfW, h: btnH });
 
             cv.text('SPEED', cx, 206, 11, t.dim, { font: 'bold', spacing: 1 });
@@ -399,7 +496,7 @@ mgu.run({
                 var sy = 220;
                 var isCur = Math.abs(strobeSpeed - speeds[si].value) < 0.05;
                 cv.roundRect(sx, sy, 60, 26, 6, isCur ? accent : withAlpha(t.text, 0.08));
-                cv.text(speeds[si].label, sx + 30, sy + 18, 13, isCur ? '#FFF' : t.text, { align: 'center', font: isCur ? 'bold' : 'normal' });
+                cv.text(speeds[si].label, sx + 30, sy + 18, 13, isCur ? contrastOn(accent) : t.text, { align: 'center', font: isCur ? 'bold' : 'normal' });
                 ctrlTaps.push({ id: 'speed_' + si, x: sx, y: sy, w: 60, h: 26, speedValue: speeds[si].value });
             }
 
@@ -428,7 +525,7 @@ mgu.run({
             var saveX = 48, saveY = 142, saveW = 160, saveH = 34;
             var hasManual = manualSession && activeElems.length > 0;
             cv.roundRect(saveX, saveY, saveW, saveH, 7, hasManual ? accent : withAlpha(t.text, 0.06));
-            cv.text('SAVE CURRENT', saveX + saveW / 2, saveY + 22, 13, hasManual ? '#FFF' : t.dim, { align: 'center', font: 'bold' });
+            cv.text('SAVE CURRENT', saveX + saveW / 2, saveY + 22, 13, hasManual ? contrastOn(accent) : t.dim, { align: 'center', font: 'bold' });
             customTaps.push({ id: 'save', x: saveX, y: saveY, w: saveW, h: saveH });
 
             if (customConfigs.length === 0) {
@@ -454,7 +551,7 @@ mgu.run({
                 cv.roundRect(x, y, cellW, cellH, 8, isSel ? withAlpha(accent, 0.2) : withAlpha(t.text, 0.05));
                 if (isSel) cv.fillRect(x, y, 3, cellH, accent);
                 cv.text(cfg.name, x + 12, y + 22, 15, isSel ? accent : t.text, { font: 'bold' });
-                var elemNames = cfg.elems.map(function (e) { return S.ELEM_NAMES[e] || ('0x' + e.toString(16)); }).join(', ');
+                var elemNames = cfg.elems.map(function (e) { return elemName(e); }).join(', ');
                 cv.text(elemNames, x + 12, y + 40, 10, t.dim);
                 cv.text(cfg.elems.length + ' lights', x + 12, y + 56, 10, withAlpha(t.dim, 0.5));
                 customTaps.push({ id: 'cfg_' + i, idx: i, x: x, y: y, w: cellW, h: cellH });
@@ -472,7 +569,7 @@ mgu.run({
                 var pbW = 140, pbH = 36, pbX = 800 - pbW / 2;
                 var isPlaying = sequencer.running;
                 cv.roundRect(pbX, pbY, pbW, pbH, 8, isPlaying ? t.crit : accent);
-                cv.text(isPlaying ? 'STOP' : 'ACTIVATE', pbX + pbW / 2, pbY + 24, 15, '#FFF', { align: 'center', font: 'bold' });
+                cv.text(isPlaying ? 'STOP' : 'ACTIVATE', pbX + pbW / 2, pbY + 24, 15, contrastOn(isPlaying ? t.crit : accent), { align: 'center', font: 'bold' });
                 customTaps.push({ id: 'custom_play', x: pbX, y: pbY, w: pbW, h: pbH });
             }
         }
@@ -510,8 +607,9 @@ mgu.run({
                     cv.roundRect(x - 2, y - 2, cellW + 4, cellH + 4, 10, withAlpha(accent, 0.3));
                     cv.roundRect(x, y, cellW, cellH, 8, accent);
                 }
-                cv.text(d.name, x + cellW / 2, y + 28, 15, isOn ? '#FFF' : t.text, { align: 'center', font: 'bold' });
-                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cellW / 2, y + 46, 10, isOn ? withAlpha('#FFF', 0.6) : t.dim, { align: 'center' });
+                var onTxt = contrastOn(accent);
+                cv.text(d.name, x + cellW / 2, y + 28, 15, isOn ? onTxt : t.text, { align: 'center', font: 'bold' });
+                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cellW / 2, y + 46, 10, isOn ? withAlpha(onTxt, 0.6) : t.dim, { align: 'center' });
 
                 manualTaps.push({ elem: d.elem, x: x, y: y, w: cellW, h: cellH });
             }
@@ -520,7 +618,7 @@ mgu.run({
             var restoreW = 200, restoreH = 36;
             var restoreX = 800 - restoreW / 2;
             cv.roundRect(restoreX, restoreY, restoreW, restoreH, 8, manualSession ? t.crit : withAlpha(t.text, 0.06));
-            cv.text('RESTORE ALL', restoreX + restoreW / 2, restoreY + 24, 15, manualSession ? '#FFF' : t.dim, { align: 'center', font: 'bold' });
+            cv.text('RESTORE ALL', restoreX + restoreW / 2, restoreY + 24, 15, manualSession ? contrastOn(t.crit) : t.dim, { align: 'center', font: 'bold' });
             manualTaps.push({ id: 'restore', x: restoreX, y: restoreY, w: restoreW, h: restoreH });
 
             if (guardsOff()) {
@@ -550,8 +648,9 @@ mgu.run({
                 var color = isOn ? glow : withAlpha(t.dim, 0.12);
                 cv.roundRect(x, y, cw, ch, 5, color);
                 if (isOn) cv.roundRect(x - 2, y - 2, cw + 4, ch + 4, 7, withAlpha(glow, 0.15));
-                cv.text(d.name, x + cw / 2, y + 15, 10, isOn ? '#000' : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold' });
-                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cw / 2, y + 27, 8, isOn ? withAlpha('#000', 0.5) : withAlpha(t.dim, 0.3), { align: 'center' });
+                var glowTxt = contrastOn(glow);
+                cv.text(d.name, x + cw / 2, y + 15, 10, isOn ? glowTxt : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold' });
+                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cw / 2, y + 27, 8, isOn ? withAlpha(glowTxt, 0.5) : withAlpha(t.dim, 0.3), { align: 'center' });
             }
         }
 
@@ -586,6 +685,50 @@ mgu.run({
                     var st = settingsTaps[si];
                     if (x >= st.x && x < st.x + st.w && y >= st.y && y < st.y + st.h) {
                         if (st.id === 'back') { showSettings = false; changed(); }
+                        else if (st.id.indexOf('theme_') === 0) {
+                            settings.set('theme', st.id.slice(6)); changed();
+                        } else if (st.id.indexOf('rename_') === 0) {
+                            var re = st.elem;
+                            var cur = elemName(re);
+                            var rows = NAME_CHOICES.map(function (n) {
+                                return { label: n, kind: 'radio', on: n === cur };
+                            });
+                            rows.push({ label: 'Reset to default', kind: 'radio', on: !customNames[re] });
+                            var nameSheet = {
+                                title: '0x' + re.toString(16).toUpperCase(),
+                                focus: 0, controller: false,
+                                draw: function (r, t) {
+                                    r.clear(t.bg);
+                                    r.text('Rename 0x' + re.toString(16).toUpperCase(), 44, Sheet.TOP + 40, 32, t.text, { font: 'bold' });
+                                    var bw = 150, bx = W - 40 - bw, by = Sheet.TOP + 8;
+                                    Sheet.pill(r, t, bx, by, bw, 46, 'Back', this.controller && this.focus === -1);
+                                    var targets = [{ x: bx - 10, y: by - 6, w: bw + 20, h: 58, act: function () { return 'close'; } }];
+                                    var rr = rows.map(function (n) { return { label: n.label, kind: 'radio', on: n.label === elemName(re) }; });
+                                    rr[rr.length - 1].on = !customNames[re];
+                                    var rects = Sheet.list(r, t, 'rename_' + re, rr, this.focus, Sheet.TOP + 74, this.controller);
+                                    var self = this;
+                                    rects.forEach(function (q) {
+                                        targets.push({ x: q.x, y: q.y, w: q.w, h: q.h, act: function () {
+                                            self.focus = q.i;
+                                            if (q.i === rr.length - 1) { setElemName(re, ''); }
+                                            else { setElemName(re, NAME_CHOICES[q.i]); }
+                                            refreshDiscoveredNames(); changed();
+                                            return 'close';
+                                        } });
+                                    });
+                                    return targets;
+                                },
+                                move: function (d) { this.controller = true; this.focus = Math.max(-1, Math.min(rows.length - 1, this.focus + d)); },
+                                press: function () { this.controller = true; if (this.focus === -1) return 'close'; var r = rows[this.focus]; if (!r) return null; if (this.focus === rows.length - 1) { setElemName(re, ''); } else { setElemName(re, NAME_CHOICES[this.focus]); } refreshDiscoveredNames(); changed(); return 'close'; },
+                                back: function () { return 'close'; },
+                                top: function () { return this.focus === -1; },
+                            };
+                            ctx.sheet(nameSheet);
+                        } else if (st.id.indexOf('resetname_') === 0) {
+                            setElemName(st.elem, '');
+                            refreshDiscoveredNames();
+                            changed();
+                        }
                         return;
                     }
                 }
