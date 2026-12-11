@@ -281,24 +281,71 @@ mgu.run({
             }
         }
 
+        /* ---- settings overlay ---- */
+        var showSettings = false;
+        var settingsTaps = [];
+
         /* ---- drawing ---- */
         function drawHeader(cv, t) {
             G.panel(cv, t, 24, 44, 1552, 52, null);
-            cv.text('LIGHT SHOW', 48, 80, 24, t.text, { font: 'bold', spacing: 2 });
+            var gearSize = 28;
+            var gearX = 44, gearY = 60;
+            cv.roundRect(gearX, gearY, gearSize, gearSize, 6, withAlpha(t.text, 0.08));
+            cv.text('⚙', gearX + gearSize / 2, gearY + 21, 18, t.dim, { align: 'center' });
+            cv.text('LIGHT SHOW', gearX + gearSize + 12, 80, 24, t.text, { font: 'bold', spacing: 2 });
+        }
+
+        function drawSettingsPage(cv, t) {
+            settingsTaps = [];
+            var accent = t.accent2 || t.accent;
+
+            cv.text('SETTINGS', 48, 128, 16, t.text, { font: 'bold', spacing: 2 });
+
+            var backW = 80, backH = 30, backX = 1476, backY = 112;
+            cv.roundRect(backX, backY, backW, backH, 7, withAlpha(t.text, 0.1));
+            cv.text('← BACK', backX + backW / 2, backY + 20, 13, t.text, { align: 'center', font: 'bold' });
+            settingsTaps.push({ id: 'back', x: backX, y: backY, w: backW, h: backH });
+
+            var lx = 48, rx = 300, y = 160, lineH = 36;
+
+            cv.text('CONNECTION', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
+            y += 20;
             var conn, connColor;
             if (phase === 'reading' || phase === 'idle') {
-                conn = 'CONNECTING...'; connColor = t.dim;
+                conn = 'Connecting...'; connColor = t.dim;
             } else if (bdcOk) {
-                var n = bdcVariant ? bdcVariant.name : 'BDC';
-                conn = n + ' · ' + discovered.length + ' outputs';
-                connColor = '#2fd27a';
+                conn = 'Connected'; connColor = '#2fd27a';
             } else {
-                conn = 'NO LINK'; connColor = t.crit;
+                conn = 'No link'; connColor = t.crit;
             }
-            cv.text(conn, 1552, 72, 14, connColor, { align: 'right', font: 'bold', spacing: 1 });
+            cv.text('Status', lx + 8, y + 14, 13, t.text); cv.text(conn, rx, y + 14, 13, connColor, { font: 'bold' }); y += lineH;
+            if (bdcVariant) {
+                cv.text('BDC variant', lx + 8, y + 14, 13, t.text); cv.text(bdcVariant.name, rx, y + 14, 13, t.dim); y += lineH;
+                cv.text('IO DID', lx + 8, y + 14, 13, t.text); cv.text(ioDid, rx, y + 14, 13, t.dim); y += lineH;
+            }
+            cv.text('Outputs', lx + 8, y + 14, 13, t.text); cv.text(discovered.length + ' discovered', rx, y + 14, 13, t.dim); y += lineH;
             if (diagLine) {
-                cv.text(diagLine, 1552, 90, 11, '#FF9900', { align: 'right' });
+                cv.text('Diag', lx + 8, y + 14, 13, t.text); cv.text(diagLine, rx, y + 14, 11, '#FF9900'); y += lineH;
             }
+
+            y += 10;
+            cv.text('SAFETY', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
+            y += 20;
+            var guardsLabel = guardsOff() ? 'DISABLED' : 'Enabled';
+            var guardsColor = guardsOff() ? t.crit : '#2fd27a';
+            cv.text('Guards', lx + 8, y + 14, 13, t.text); cv.text(guardsLabel, rx, y + 14, 13, guardsColor, { font: 'bold' }); y += lineH;
+            var maxLabel = maxRunMs() === 0 ? 'No limit' : (maxRunMs() / 1000) + 's';
+            cv.text('Max run', lx + 8, y + 14, 13, t.text); cv.text(maxLabel, rx, y + 14, 13, t.dim); y += lineH;
+
+            y += 10;
+            cv.text('DISPLAY', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
+            y += 20;
+            var themeName = bdcVariant ? '' : '';
+            var themeId = settings.get('theme') || 'm_tricolour';
+            var names = { m_red: 'M Red', m_tricolour: 'M Tricolour', ice: 'Ice White', amber: 'Night Amber' };
+            cv.text('Theme', lx + 8, y + 14, 13, t.text); cv.text(names[themeId] || themeId, rx, y + 14, 13, accent, { font: 'bold' }); y += lineH;
+
+            cv.text('Change settings via the Settings button below', lx + 8, y + 20, 11, withAlpha(t.dim, 0.5));
         }
 
         /* -- patterns page -- */
@@ -514,19 +561,37 @@ mgu.run({
             drawn = version;
             var t = ctx.theme(), cv = ctx.canvas(W, H).clear(t.bg);
             drawHeader(cv, t);
-            if (page === 0) drawPatternsPage(cv, t);
-            else if (page === 1) drawManualPage(cv, t);
-            else drawCustomPage(cv, t);
+            if (showSettings) {
+                drawSettingsPage(cv, t);
+            } else {
+                if (page === 0) drawPatternsPage(cv, t);
+                else if (page === 1) drawManualPage(cv, t);
+                else drawCustomPage(cv, t);
+            }
             var badges = [];
             if (sequencer.running) badges.push({ text: 'PLAYING', color: 'accent2' });
             if (previewing) badges.push({ text: 'PREVIEW', color: 'warn' });
             if (manualSession) badges.push({ text: 'MANUAL', color: 'accent2' });
-            G.frame(cv, t, TABS, page, badges);
+            G.frame(cv, t, showSettings ? [] : TABS, showSettings ? -1 : page, badges);
             await ui.image('MAIN_GFX', cv);
         }
 
         /* ---- tap handling ---- */
         ctx.onTap(function (x, y) {
+            /* gear icon: top-left 44,60 size 28x28 */
+            if (x >= 44 && x < 72 && y >= 60 && y < 88) {
+                showSettings = !showSettings; changed(); return;
+            }
+            if (showSettings) {
+                for (var si = 0; si < settingsTaps.length; si++) {
+                    var st = settingsTaps[si];
+                    if (x >= st.x && x < st.x + st.w && y >= st.y && y < st.y + st.h) {
+                        if (st.id === 'back') { showSettings = false; changed(); }
+                        return;
+                    }
+                }
+                return;
+            }
             if (page === 0) {
                 for (var i = 0; i < patTaps.length; i++) {
                     var pt = patTaps[i];

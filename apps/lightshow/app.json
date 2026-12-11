@@ -2,7 +2,7 @@
   "id": "lightshow",
   "title": "LightShow",
   "description": "BMW exterior light show sequencer for iDrive 7 / iDrive 8",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "vendor": "custom",
   "loggingId": "OAA7",
   "iconGlyph": "lightshow",
