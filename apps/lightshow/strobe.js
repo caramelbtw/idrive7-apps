@@ -1,202 +1,281 @@
 'use strict';
 /**
- * strobe.js — light control via BDC IOControl (0x2F) and light functions (0x2E).
+ * strobe.js — BDC light control via IOControl (0x2F).
  *
- * IOControl DID 4501 (BDC/BDC_G11) or E3B5 (BDC_G05): shortTermAdjustment
- * on digital output elements. TesterPresent 3E 00 keepalive every 2s.
+ * Probes BDC digital outputs at startup to discover controllable lights.
+ * IOControl DID 4501 (BDC/BDC_G11) or E3B5 (BDC_G05).
+ * TesterPresent 3E 00 keepalive every 2s.
  */
 
-const ECU_BDC = 0x40;
+var ECU_BDC = 0x40;
 
-const BDC_VARIANTS = {
-    '0F19C0': { name: 'BDC',      ioDid: '4501', readDid: '4500', hasShow: false },
-    '0F2050': { name: 'BDC_G11',  ioDid: '4501', readDid: '4500', hasShow: true },
-    '0F2680': { name: 'BDC_G05',  ioDid: 'E3B5', readDid: 'E3B9', hasShow: true },
+var BDC_VARIANTS = {
+    '0F19C0': { name: 'BDC',      ioDid: '4501', readDid: '4500' },
+    '0F2050': { name: 'BDC_G11',  ioDid: '4501', readDid: '4500' },
+    '0F2680': { name: 'BDC_G05',  ioDid: 'E3B5', readDid: 'E3B9' },
 };
 
-const ELEMENTS = {
-    FL_L: 0x07,
-    FL_R: 0x08,
+var ELEM_NAMES = {
+    0x01: 'Park L',   0x02: 'Park R',
+    0x03: 'Low L',    0x04: 'Low R',
+    0x05: 'DRL L',    0x06: 'DRL R',
+    0x07: 'High L',   0x08: 'High R',
+    0x09: 'Turn L',   0x0A: 'Turn R',
+    0x0B: 'Fog L',    0x0C: 'Fog R',
+    0x0D: 'Tail L',   0x0E: 'Tail R',
+    0x0F: 'Brake',    0x10: 'Reverse',
+    0x11: 'Rear Fog', 0x12: 'Plate',
 };
 
-const EL_NAMES = { FL_L: 'High L', FL_R: 'High R' };
-const ALL_EL = Object.keys(ELEMENTS);
+var ALL = -1;
 
-const PATTERNS = [
+var PATTERNS = [
     {
-        id: 'wig_wag',
-        name: 'Wig-Wag',
-        description: 'Alternating high beam left-right',
+        id: 'wig_wag', name: 'Wig-Wag',
+        description: 'Alternating high beam L-R',
         speed: 150,
-        steps: [
-            { on: ['FL_L'] },
-            { on: ['FL_R'] },
-        ],
+        steps: [{ on: [0x07] }, { on: [0x08] }],
     },
     {
-        id: 'dual_flash',
-        name: 'Dual Flash',
-        description: 'Both high beams flash together',
+        id: 'all_flash', name: 'All Flash',
+        description: 'All lights flash together',
         speed: 200,
-        steps: [
-            { on: ['FL_L', 'FL_R'] },
-            { on: [] },
-        ],
+        steps: [{ on: ALL }, { on: [] }],
     },
     {
-        id: 'strobe',
-        name: 'Strobe',
-        description: 'Rapid high beam strobe',
+        id: 'strobe', name: 'Strobe',
+        description: 'Rapid all-light strobe',
+        speed: 80,
+        steps: [{ on: ALL }, { on: [] }],
+    },
+    {
+        id: 'police', name: 'Police',
+        description: '4-burst alternating L-R',
         speed: 80,
         steps: [
-            { on: ['FL_L', 'FL_R'] },
-            { on: [] },
+            { on: [0x07] }, { on: [] }, { on: [0x07] }, { on: [] },
+            { on: [0x07] }, { on: [] }, { on: [0x07] }, { on: [] },
+            { on: [0x08] }, { on: [] }, { on: [0x08] }, { on: [] },
+            { on: [0x08] }, { on: [] }, { on: [0x08] }, { on: [] },
         ],
     },
     {
-        id: 'police',
-        name: 'Police',
-        description: '4-burst alternating left-right',
-        speed: 80,
-        steps: [
-            { on: ['FL_L'] }, { on: [] },
-            { on: ['FL_L'] }, { on: [] },
-            { on: ['FL_L'] }, { on: [] },
-            { on: ['FL_L'] }, { on: [] },
-            { on: ['FL_R'] }, { on: [] },
-            { on: ['FL_R'] }, { on: [] },
-            { on: ['FL_R'] }, { on: [] },
-            { on: ['FL_R'] }, { on: [] },
-        ],
-    },
-    {
-        id: 'sequential',
-        name: 'Sequential',
-        description: 'Left, right, both, off',
+        id: 'sweep', name: 'Sweep',
+        description: 'Each light in sequence',
         speed: 200,
-        steps: [
-            { on: ['FL_L'] },
-            { on: ['FL_R'] },
-            { on: ['FL_L', 'FL_R'] },
-            { on: [] },
-        ],
+        steps: 'sweep',
     },
     {
-        id: 'sos',
-        name: 'SOS',
+        id: 'sos', name: 'SOS',
         description: 'Morse SOS pattern',
         speed: 120,
         steps: [
-            { on: ['FL_L', 'FL_R'] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: [] },
+            { on: ALL }, { on: [] }, { on: ALL }, { on: [] }, { on: ALL }, { on: [] },
             { on: [] }, { on: [] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: ['FL_L', 'FL_R'] }, { on: ['FL_L', 'FL_R'] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: ['FL_L', 'FL_R'] }, { on: ['FL_L', 'FL_R'] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: ['FL_L', 'FL_R'] }, { on: ['FL_L', 'FL_R'] }, { on: [] },
+            { on: ALL }, { on: ALL }, { on: ALL }, { on: [] },
+            { on: ALL }, { on: ALL }, { on: ALL }, { on: [] },
+            { on: ALL }, { on: ALL }, { on: ALL }, { on: [] },
             { on: [] }, { on: [] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: [] },
-            { on: ['FL_L', 'FL_R'] }, { on: [] },
+            { on: ALL }, { on: [] }, { on: ALL }, { on: [] }, { on: ALL }, { on: [] },
             { on: [] }, { on: [] }, { on: [] }, { on: [] }, { on: [] }, { on: [] }, { on: [] },
         ],
     },
+    {
+        id: 'random', name: 'Random',
+        description: 'Random subset each step',
+        speed: 160,
+        steps: 'random',
+    },
 ];
 
-class Sequencer {
-    constructor(link, log) {
-        this.link = link;
-        this.log = log;
-        this.running = false;
-        this.pattern = null;
-        this.speedScale = 1.0;
-        this.step = 0;
-        this._timer = null;
-        this._tpTimer = null;
-        this._controlled = {};
-        this.ioDid = '4501';
-        this.onStep = null;
-    }
+function probeElements(link, ioDid, log, onProgress) {
+    var d1 = parseInt(ioDid.slice(0, 2), 16);
+    var d2 = parseInt(ioDid.slice(2, 4), 16);
+    var found = [];
+    var i = 0;
 
-    async start(pattern, speedScale) {
-        if (this.running) await this.stop();
-        this.pattern = pattern;
-        this.speedScale = speedScale || 1.0;
-        this.step = 0;
-        this.running = true;
-        this.log.info('strobe start: ' + pattern.name);
-        this._startTesterPresent();
-        this._run();
-    }
-
-    async stop() {
-        this.running = false;
-        this._stopTesterPresent();
-        if (this._timer) { clearTimeout(this._timer); this._timer = null; }
-        await this._restoreAll();
-        this.pattern = null;
-        this.step = 0;
-        this.log.info('strobe stop');
-    }
-
-    _startTesterPresent() {
-        var self = this;
-        this._stopTesterPresent();
-        this._tpTimer = setInterval(function () {
-            if (self.running && self.link) {
-                self.link.ask(ECU_BDC, 0x3E, [0x00]).catch(function () {});
+    function next() {
+        if (i > 24) {
+            return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x00]).catch(function () {}).then(function () {
+                return found;
+            });
+        }
+        var elem = i;
+        i++;
+        if (elem === 0) return next();
+        if (onProgress) onProgress(elem, 24);
+        return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x03, elem, 0x01]).then(function (r) {
+            if (r && r[0] === 0x6F) {
+                var name = ELEM_NAMES[elem] || ('Out 0x' + elem.toString(16).toUpperCase());
+                found.push({ elem: elem, name: name });
+                log.info('probe: elem ' + elem.toString(16) + ' = ' + name);
             }
-        }, 2000);
-    }
-
-    _stopTesterPresent() {
-        if (this._tpTimer) { clearInterval(this._tpTimer); this._tpTimer = null; }
-    }
-
-    _run() {
-        if (!this.running || !this.pattern) return;
-        var self = this;
-        var steps = this.pattern.steps;
-        var s = steps[this.step % steps.length];
-        var ms = Math.round((this.pattern.speed || 150) * this.speedScale);
-
-        this._applyStep(s).then(function () {
-            if (!self.running) return;
-            if (self.onStep) self.onStep(self.step, s.on);
-            self.step++;
-            self._timer = setTimeout(function () { self._run(); }, ms);
-        }).catch(function (e) {
-            self.log.warn('strobe step error: ' + e);
-            if (self.running) {
-                self._timer = setTimeout(function () { self._run(); }, ms);
-            }
+            return next();
+        }).catch(function () {
+            return next();
         });
     }
-
-    async _applyStep(s) {
-        var onSet = {};
-        for (var i = 0; i < (s.on || []).length; i++) onSet[s.on[i]] = true;
-        for (var j = 0; j < ALL_EL.length; j++) {
-            var name = ALL_EL[j];
-            var elem = ELEMENTS[name];
-            if (onSet[name]) {
-                await this.link.ioControl(ECU_BDC, this.ioDid, elem, true);
-                this._controlled[name] = true;
-            } else if (this._controlled[name]) {
-                await this.link.ioControl(ECU_BDC, this.ioDid, elem, false);
-                delete this._controlled[name];
-            }
-        }
-    }
-
-    async _restoreAll() {
-        try {
-            await this.link.ioRestore(ECU_BDC, this.ioDid);
-        } catch (e) {
-            this.log.warn('restore: ' + e);
-        }
-        this._controlled = {};
-    }
+    return next();
 }
 
-module.exports = { PATTERNS, Sequencer, ELEMENTS, EL_NAMES, ALL_EL, BDC_VARIANTS, ECU_BDC };
+function resolveOn(on, discovered) {
+    if (on === ALL) return discovered.map(function (d) { return d.elem; });
+    if (!Array.isArray(on)) return [];
+    return on.filter(function (e) {
+        return discovered.some(function (d) { return d.elem === e; });
+    });
+}
+
+function getSteps(pattern, discovered) {
+    if (pattern.steps === 'sweep') {
+        var s = discovered.map(function (d) { return { on: [d.elem] }; });
+        s.push({ on: [] });
+        return s;
+    }
+    if (pattern.steps === 'random') return null;
+    return pattern.steps;
+}
+
+function randomStep(discovered) {
+    var on = [];
+    for (var i = 0; i < discovered.length; i++) {
+        if (Math.random() > 0.5) on.push(discovered[i].elem);
+    }
+    return { on: on };
+}
+
+function Sequencer(link, log) {
+    this.link = link;
+    this.log = log;
+    this.running = false;
+    this.pattern = null;
+    this.speedScale = 1.0;
+    this.step = 0;
+    this.discovered = [];
+    this.ioDid = '4501';
+    this.onStep = null;
+    this._timer = null;
+    this._tpTimer = null;
+    this._controlled = {};
+    this.startedAt = 0;
+    this.maxRunMs = 0;
+}
+
+Sequencer.prototype.start = function (pattern, speedScale) {
+    var self = this;
+    var p = this.running ? this.stop() : Promise.resolve();
+    return p.then(function () {
+        self.pattern = pattern;
+        self.speedScale = speedScale || 1.0;
+        self.step = 0;
+        self.running = true;
+        self.startedAt = Date.now();
+        self.log.info('strobe start: ' + pattern.name);
+        self._startTP();
+        self._run();
+    });
+};
+
+Sequencer.prototype.stop = function () {
+    this.running = false;
+    this._stopTP();
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    return this._restoreAll();
+};
+
+Sequencer.prototype._startTP = function () {
+    var self = this;
+    this._stopTP();
+    this._tpTimer = setInterval(function () {
+        if (self.running && self.link) {
+            self.link.ask(ECU_BDC, 0x3E, [0x00]).catch(function () {});
+        }
+    }, 2000);
+};
+
+Sequencer.prototype._stopTP = function () {
+    if (this._tpTimer) { clearInterval(this._tpTimer); this._tpTimer = null; }
+};
+
+Sequencer.prototype._run = function () {
+    if (!this.running || !this.pattern) return;
+    if (this.maxRunMs > 0 && Date.now() - this.startedAt > this.maxRunMs) {
+        this.log.info('guard: max duration reached');
+        this.stop();
+        return;
+    }
+    var self = this;
+    var steps = getSteps(this.pattern, this.discovered);
+    var s = (!steps) ? randomStep(this.discovered) : steps[this.step % steps.length];
+    var ms = Math.round((this.pattern.speed || 150) * this.speedScale);
+
+    this._applyStep(s).then(function () {
+        if (!self.running) return;
+        var onElems = resolveOn(s.on, self.discovered);
+        if (self.onStep) self.onStep(self.step, onElems);
+        self.step++;
+        self._timer = setTimeout(function () { self._run(); }, ms);
+    }).catch(function (e) {
+        self.log.warn('step error: ' + e);
+        if (self.running) {
+            self._timer = setTimeout(function () { self._run(); }, ms);
+        }
+    });
+};
+
+Sequencer.prototype._applyStep = function (s) {
+    var onElems = resolveOn(s.on, this.discovered);
+    var onSet = {};
+    var i;
+    for (i = 0; i < onElems.length; i++) onSet[onElems[i]] = true;
+
+    var self = this;
+    var chain = Promise.resolve();
+    for (i = 0; i < this.discovered.length; i++) {
+        (function (d) {
+            var e = d.elem;
+            if (onSet[e]) {
+                chain = chain.then(function () {
+                    self._controlled[e] = true;
+                    return self.link.ioControl(ECU_BDC, self.ioDid, e, true);
+                });
+            } else if (self._controlled[e]) {
+                chain = chain.then(function () {
+                    return self.link.ioControl(ECU_BDC, self.ioDid, e, false);
+                });
+            }
+        })(this.discovered[i]);
+    }
+    return chain;
+};
+
+Sequencer.prototype._restoreAll = function () {
+    this._controlled = {};
+    return this.link.ioRestore(ECU_BDC, this.ioDid).catch(function () {});
+};
+
+// manual mode: toggle a single element
+Sequencer.prototype.manualOn = function (elem) {
+    this._controlled[elem] = true;
+    return this.link.ioControl(ECU_BDC, this.ioDid, elem, true);
+};
+
+Sequencer.prototype.manualOff = function (elem) {
+    delete this._controlled[elem];
+    return this.link.ioControl(ECU_BDC, this.ioDid, elem, false);
+};
+
+Sequencer.prototype.isOn = function (elem) {
+    return !!this._controlled[elem];
+};
+
+module.exports = {
+    ECU_BDC: ECU_BDC,
+    BDC_VARIANTS: BDC_VARIANTS,
+    ELEM_NAMES: ELEM_NAMES,
+    PATTERNS: PATTERNS,
+    ALL: ALL,
+    Sequencer: Sequencer,
+    probeElements: probeElements,
+    resolveOn: resolveOn,
+};

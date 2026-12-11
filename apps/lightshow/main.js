@@ -1,67 +1,72 @@
 'use strict';
 /**
- * LightShow — BMW light show sequencer + DRL brightness control.
+ * LightShow — BMW exterior light sequencer.
  *
- * Pages:
- *   Strobe    pattern picker, play/stop, speed, live viz
- *   DRL       DRL brightness coding (FLM left + right)
+ * Modes (bottom tabs):
+ *   Patterns   pre-made light show patterns
+ *   Manual     toggle individual lights on/off
  */
-const mgu = require('./kit/mgu');
-const G = require('./kit/gauges');
-const { withAlpha } = require('./kit/canvas');
-const C = require('./coding');
-const { CoderLink } = require('./link');
-const S = require('./strobe');
+var mgu = require('./kit/mgu');
+var G = require('./kit/gauges');
+var withAlpha = require('./kit/canvas').withAlpha;
+var S = require('./strobe');
+var CoderLink = require('./link').CoderLink;
 
-const W = 1600, H = 520;
-const TABS = ['Strobe', 'DRL'];
+var W = 1600, H = 520;
+var TABS = ['Patterns', 'Manual'];
 
 mgu.run({
     async start(ctx) {
-        const { ui, settings, log } = ctx;
-        const diagLink = new CoderLink(ctx.signals, log);
+        var ui = ctx.ui, settings = ctx.settings, log = ctx.log;
+        var diagLink = new CoderLink(ctx.signals, log);
         var linkInited = false;
 
         async function ensureLink() {
             if (!linkInited) {
                 linkInited = true;
                 await diagLink.init();
-                log.info('TASU init: ready=' + diagLink.ready + ' available=' + diagLink.available + ' failed=' + diagLink.failed);
+                log.info('TASU init: ready=' + diagLink.ready + ' failed=' + diagLink.failed);
             }
             return diagLink.ready;
         }
         ensureLink();
-        const link = function () { return diagLink; };
+        function link() { return diagLink; }
 
-        /* ---------- state ---------- */
+        /* ---- state ---- */
         var page = 0, version = 0;
-        var blocks = {};
         var phase = 'idle';
         var bdcOk = false;
-        var flmOk = false;
         var bdcVariant = null;
-        var statusMsg = '';
-        var statusAt = 0;
-        var writing = false;
+        var ioDid = '4501';
+        var discovered = [];
+        var probed = false;
         var lastRead = 0;
+        var diagLine = 'connecting...';
 
         var selectedPattern = 0;
         var strobeSpeed = 1.0;
-        var diagLine = 'tap PLAY to test BDC';
         var sequencer = new S.Sequencer(link(), log);
-        var activeOnIds = [];
-        sequencer.onStep = function (step, onIds) {
-            activeOnIds = onIds || [];
+        var activeElems = [];
+        var manualSession = false;
+        sequencer.onStep = function (step, onElems) {
+            activeElems = onElems || [];
             changed();
         };
 
-        const changed = function () { version++; if (loop) loop.kick(); };
-        const status = function (msg) { statusMsg = msg; statusAt = Date.now(); changed(); };
-        var hex = function(r) {
-            return r ? Array.from(r).map(function(b) { return b.toString(16).toUpperCase().padStart(2, '0'); }).join(' ') : 'null';
+        function changed() { version++; if (loop) loop.kick(); }
+        var hex = function (r) {
+            return r ? Array.from(r).map(function (b) { return b.toString(16).toUpperCase().padStart(2, '0'); }).join(' ') : 'null';
         };
 
-        /* ---------- probe + read ---------- */
+        /* ---- guards ---- */
+        function guardsOff() { return settings.get('guards_off') === 'yes'; }
+        function maxRunMs() {
+            if (guardsOff()) return 0;
+            var v = parseInt(settings.get('max_run') || '30', 10);
+            return v > 0 ? v * 1000 : 0;
+        }
+
+        /* ---- probe ---- */
         async function probeAndRead() {
             if (phase === 'reading') return;
             phase = 'reading'; changed();
@@ -69,53 +74,45 @@ mgu.run({
             var L = link();
             if (!linked) {
                 phase = 'error';
-                statusMsg = L.failed ? 'TASU: ' + L.failed : 'TASU not ready';
-                statusAt = Date.now();
-                lastRead = Date.now();
-                changed();
+                diagLine = L.failed ? 'TASU: ' + L.failed : 'TASU not ready';
+                lastRead = Date.now(); changed();
                 return;
             }
 
             if (!bdcOk) {
                 try {
-                    var bdcId = await L.identify(0x40);
-                    bdcOk = !!bdcId;
+                    var id = await L.identify(0x40);
+                    bdcOk = !!id;
                     if (bdcOk) {
-                        log.info('BDC reached: ' + bdcId);
-                        bdcVariant = S.BDC_VARIANTS[bdcId] || null;
-                        if (bdcVariant) {
-                            log.info('BDC variant: ' + bdcVariant.name + ' ioDid=' + bdcVariant.ioDid);
-                        } else {
-                            log.info('BDC variant unknown: ' + bdcId + ', defaulting to 4501');
-                        }
+                        bdcVariant = S.BDC_VARIANTS[id] || null;
+                        ioDid = bdcVariant ? bdcVariant.ioDid : '4501';
+                        var vn = bdcVariant ? bdcVariant.name : 'unknown';
+                        log.info('BDC: ' + id + ' (' + vn + ') ioDid=' + ioDid);
+                        diagLine = vn + ' IO=' + ioDid; changed();
                     }
                 } catch (e) {}
             }
 
-            var ecus = [C.ECU.FLM_L, C.ECU.FLM_R];
-            var ok = 0;
-            for (var i = 0; i < ecus.length; i++) {
-                var ecu = ecus[i];
-                try {
-                    await L.ask(ecu, 0x10, [0x03]);
-                    var block = await L.readDid(ecu, '3100');
-                    if (block) { blocks[ecu + ':3100'] = block; ok++; }
-                    await L.ask(ecu, 0x10, [0x01]);
-                } catch (e) {
-                    log.warn('FLM ' + ecu.toString(16) + ': ' + e);
+            if (bdcOk && !probed) {
+                diagLine = 'probing outputs...'; changed();
+                var sess = await L.ask(0x40, 0x10, [0x03]);
+                if (sess && sess[0] !== 0x7F) {
+                    discovered = await S.probeElements(L, ioDid, log, function (n, total) {
+                        diagLine = 'probing ' + n + '/' + total + '...'; changed();
+                    });
+                    sequencer.discovered = discovered;
+                    sequencer.ioDid = ioDid;
+                    diagLine = 'found ' + discovered.length + ' outputs'; changed();
+                    log.info('probe done: ' + discovered.length + ' elements');
+                } else {
+                    diagLine = 'extended session refused'; changed();
                 }
+                await L.ask(0x40, 0x10, [0x01]).catch(function () {});
+                probed = true;
             }
-            flmOk = ok > 0;
 
-            if (bdcOk || flmOk) {
-                phase = 'ready';
-            } else {
-                phase = 'error';
-                statusMsg = 'No ECU reachable'; statusAt = Date.now();
-            }
-            if (bdcOk && !flmOk) {
-                log.info('BDC ok, FLM not routable via TASU');
-            }
+            phase = bdcOk ? 'ready' : 'error';
+            if (!bdcOk) diagLine = 'BDC not reachable';
             lastRead = Date.now();
             changed();
         }
@@ -123,100 +120,34 @@ mgu.run({
         async function poll() {
             if (!ui.isVisible('MAIN')) return;
             if (phase === 'reading') return;
-            if (sequencer.running) return;
+            if (sequencer.running || manualSession) return;
             if (phase === 'idle' || (phase === 'error' && Date.now() - lastRead > 8000) || Date.now() - lastRead > 30000) {
                 await probeAndRead();
             }
         }
         setInterval(poll, 4000);
 
-        /* ---------- DRL write ---------- */
-        async function writeDrl(newValue) {
-            if (writing) return;
-            writing = true;
-            status('Writing DRL brightness...');
-            changed();
-            var L = link();
-            var opt = C.OPTIONS[0];
-            var ok = true;
-            var ecus = [C.ECU.FLM_L, C.ECU.FLM_R];
-            for (var i = 0; i < ecus.length; i++) {
-                var ecu = ecus[i];
-                var key = ecu + ':3100';
-                var block = blocks[key];
-                if (!block) { ok = false; continue; }
-                var updated = C.writeBits(block, opt, newValue);
-                var wrote = await L.writeDid(ecu, '3100', updated);
-                if (wrote) {
-                    blocks[key] = updated;
-                } else {
-                    ok = false;
-                }
-            }
-            status(ok ? 'DRL: ' + C.label(opt, newValue) : 'Write failed');
-            writing = false;
-            changed();
-        }
-
-        /* ---------- strobe controls ---------- */
+        /* ---- strobe ---- */
         async function startStrobe() {
             try {
                 var pat = S.PATTERNS[selectedPattern];
                 if (!pat) { diagLine = 'no pattern'; changed(); return; }
-                diagLine = 'init...'; changed();
-                var linked = await ensureLink();
+                if (discovered.length === 0) { diagLine = 'no outputs found'; changed(); return; }
+
+                diagLine = 'starting...'; changed();
                 var L = link();
-                if (!linked) { diagLine = 'TASU not ready'; changed(); return; }
-
-                diagLine = 'F150...'; changed();
-                var id = await L.identify(0x40);
-                diagLine = 'BDC: ' + (id || 'no reply'); changed();
-                if (!id) { diagLine = 'BDC no reply'; changed(); return; }
-
-                var variant = S.BDC_VARIANTS[id];
-                var ioDid = variant ? variant.ioDid : '4501';
-                var varName = variant ? variant.name : 'unknown';
-                diagLine = varName + ' IO=' + ioDid; changed();
-
-                diagLine = '10 03...'; changed();
                 var sess = await L.ask(0x40, 0x10, [0x03]);
                 if (!sess || sess[0] === 0x7F) {
-                    diagLine = '10 fail: ' + hex(sess); changed();
-                    return;
-                }
-                diagLine = '10 OK'; changed();
-
-                var d1 = parseInt(ioDid.slice(0, 2), 16);
-                var d2 = parseInt(ioDid.slice(2, 4), 16);
-
-                diagLine = '2F ' + ioDid + ' 03 07 01...'; changed();
-                var test = await L.ask(0x40, 0x2F, [d1, d2, 0x03, 0x07, 0x01]);
-                diagLine = '2F: ' + hex(test); changed();
-
-                if (!test) {
-                    diagLine = '2F no reply';
-                    changed();
-                    await L.ask(0x40, 0x10, [0x01]).catch(function(){});
-                    return;
-                }
-                if (test[0] === 0x7F) {
-                    var nrc = {0x12:'subFunction',0x13:'msgLen',0x14:'respLen',0x22:'conditions',0x31:'outOfRange',0x33:'secAccess',0x72:'gpf'};
-                    var n = test[2]; var nm = nrc[n] || '';
-                    diagLine = 'NRC ' + n.toString(16) + (nm ? ' ' + nm : '');
-                    changed();
-                    await L.ask(0x40, 0x10, [0x01]).catch(function(){});
+                    diagLine = '10 03 fail: ' + hex(sess); changed();
                     return;
                 }
 
-                diagLine = 'FL_L on 1s...'; changed();
-                await new Promise(function(r) { setTimeout(r, 1000); });
-                await L.ask(0x40, 0x2F, [d1, d2, 0x03, 0x07, 0x00]);
-
-                diagLine = pat.name; changed();
                 sequencer.link = L;
                 sequencer.ioDid = ioDid;
+                sequencer.discovered = discovered;
+                sequencer.maxRunMs = maxRunMs();
                 await sequencer.start(pat, strobeSpeed);
-                diagLine = 'running'; changed();
+                diagLine = pat.name; changed();
             } catch (e) {
                 diagLine = 'ERR: ' + String(e).slice(0, 60); changed();
                 log.warn('startStrobe: ' + e);
@@ -225,199 +156,197 @@ mgu.run({
 
         async function stopStrobe() {
             await sequencer.stop();
-            activeOnIds = [];
+            activeElems = [];
             try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
-            diagLine = 'stopped';
-            changed();
+            diagLine = 'stopped'; changed();
         }
 
-        /* ---------- drawing ---------- */
+        /* ---- manual mode ---- */
+        async function manualToggle(elem) {
+            try {
+                if (!manualSession) {
+                    var sess = await link().ask(0x40, 0x10, [0x03]);
+                    if (!sess || sess[0] === 0x7F) {
+                        diagLine = 'session refused'; changed(); return;
+                    }
+                    manualSession = true;
+                    sequencer.link = link();
+                    sequencer.ioDid = ioDid;
+                    sequencer.discovered = discovered;
+                    sequencer._startTP();
+                }
+                if (sequencer.isOn(elem)) {
+                    await sequencer.manualOff(elem);
+                } else {
+                    await sequencer.manualOn(elem);
+                }
+                activeElems = discovered.filter(function (d) { return sequencer.isOn(d.elem); }).map(function (d) { return d.elem; });
+                changed();
+            } catch (e) {
+                diagLine = 'ERR: ' + String(e).slice(0, 40); changed();
+            }
+        }
 
+        async function manualRestoreAll() {
+            if (!manualSession) return;
+            sequencer._stopTP();
+            await sequencer._restoreAll().catch(function () {});
+            try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
+            manualSession = false;
+            activeElems = [];
+            diagLine = 'restored'; changed();
+        }
+
+        /* ---- drawing ---- */
         function drawHeader(cv, t) {
             G.panel(cv, t, 24, 44, 1552, 52, null);
-            var title = page === 0 ? 'LIGHT SHOW' : 'DRL CONTROL';
-            cv.text(title, 48, 80, 24, t.text, { font: 'bold', spacing: 2 });
-
+            cv.text('LIGHT SHOW', 48, 80, 24, t.text, { font: 'bold', spacing: 2 });
             var conn, connColor;
             if (phase === 'reading' || phase === 'idle') {
-                conn = phase === 'reading' ? 'READING...' : 'CONNECTING...';
-                connColor = t.dim;
-            } else if (page === 0) {
-                conn = diagLine || (bdcOk ? 'BDC CONNECTED' : 'NO LINK');
-                connColor = diagLine ? '#FF9900' : bdcOk ? '#2fd27a' : t.crit;
+                conn = 'CONNECTING...'; connColor = t.dim;
+            } else if (bdcOk) {
+                var n = bdcVariant ? bdcVariant.name : 'BDC';
+                conn = n + ' · ' + discovered.length + ' outputs';
+                connColor = '#2fd27a';
             } else {
-                conn = flmOk ? 'FLM CONNECTED' : bdcOk ? 'FLM UNAVAILABLE' : 'NO LINK';
-                connColor = flmOk ? '#2fd27a' : t.crit;
+                conn = 'NO LINK'; connColor = t.crit;
             }
-            cv.text(conn, 1552, 80, 15, connColor, { align: 'right', font: 'bold', spacing: 1 });
+            cv.text(conn, 1552, 72, 14, connColor, { align: 'right', font: 'bold', spacing: 1 });
+            if (diagLine) {
+                cv.text(diagLine, 1552, 90, 11, '#FF9900', { align: 'right' });
+            }
         }
 
-        var patternTapTargets = [];
-        var controlTapTargets = [];
+        /* -- patterns page -- */
+        var patTaps = [];
+        var ctrlTaps = [];
 
-        function drawStrobePage(cv, t) {
-            patternTapTargets = [];
-            controlTapTargets = [];
+        function drawPatternsPage(cv, t) {
+            patTaps = [];
+            ctrlTaps = [];
+            var accent = t.accent2 || t.accent;
 
-            cv.text('PATTERNS', 48, 128, 15, t.dim, { font: 'bold', spacing: 1 });
+            cv.text('PATTERNS', 48, 128, 13, t.dim, { font: 'bold', spacing: 1 });
             for (var i = 0; i < S.PATTERNS.length; i++) {
                 var pat = S.PATTERNS[i];
-                var y = 142 + i * 44;
+                var y = 142 + i * 40;
                 var isActive = sequencer.running && sequencer.pattern && sequencer.pattern.id === pat.id;
-                var isSelected = i === selectedPattern;
-
-                var bg = isActive ? withAlpha(t.accent2 || t.accent, 0.2) : isSelected ? withAlpha(t.text, 0.08) : withAlpha(t.text, 0.03);
-                cv.roundRect(40, y, 500, 38, 7, bg);
-                if (isActive) cv.fillRect(40, y, 3, 38, t.accent2 || t.accent);
-                else if (isSelected) cv.fillRect(40, y, 3, 38, t.dim);
-
-                cv.text(pat.name, 56, y + 22, 17, isActive ? (t.accent2 || t.accent) : t.text, { font: isActive ? 'bold' : 'normal' });
-                cv.text(pat.description, 56, y + 35, 11, t.dim);
-
-                patternTapTargets.push({ index: i, y: y, h: 38 });
+                var isSel = i === selectedPattern;
+                var bg = isActive ? withAlpha(accent, 0.2) : isSel ? withAlpha(t.text, 0.08) : withAlpha(t.text, 0.03);
+                cv.roundRect(40, y, 460, 36, 7, bg);
+                if (isActive) cv.fillRect(40, y, 3, 36, accent);
+                else if (isSel) cv.fillRect(40, y, 3, 36, t.dim);
+                cv.text(pat.name, 56, y + 20, 16, isActive ? accent : t.text, { font: isActive ? 'bold' : 'normal' });
+                cv.text(pat.description, 56, y + 33, 10, t.dim);
+                patTaps.push({ index: i, y: y, h: 36 });
             }
 
-            var cx = 600, cy = 142;
+            var cx = 560;
+            var btnW = 180, btnH = 42;
+            var btnColor = sequencer.running ? t.crit : accent;
+            cv.roundRect(cx, 142, btnW, btnH, 8, btnColor);
+            cv.text(sequencer.running ? 'STOP' : 'PLAY', cx + btnW / 2, 170, 20, '#FFFFFF', { align: 'center', font: 'bold' });
+            ctrlTaps.push({ id: 'play_stop', x: cx, y: 142, w: btnW, h: btnH });
 
-            var btnW = 200, btnH = 44;
-            var btnColor = sequencer.running ? t.crit : (t.accent2 || t.accent);
-            cv.roundRect(cx, cy, btnW, btnH, 8, btnColor);
-            var btnLabel = sequencer.running ? 'STOP' : 'PLAY';
-            cv.text(btnLabel, cx + btnW / 2, cy + 30, 20, '#FFFFFF', { align: 'center', font: 'bold' });
-            controlTapTargets.push({ id: 'play_stop', x: cx, y: cy, w: btnW, h: btnH });
-
-            cy += 60;
-            cv.text('SPEED', cx, cy + 14, 13, t.dim, { font: 'bold', spacing: 1 });
+            cv.text('SPEED', cx, 206, 11, t.dim, { font: 'bold', spacing: 1 });
             var speeds = [
                 { label: '2x', value: 0.5 },
                 { label: '1.5x', value: 0.67 },
                 { label: '1x', value: 1.0 },
-                { label: '0.75x', value: 0.75 },
-                { label: '0.5x', value: 0.5 },
+                { label: '.75x', value: 1.33 },
+                { label: '.5x', value: 2.0 },
             ];
             for (var si = 0; si < speeds.length; si++) {
-                var sx = cx + si * 76;
-                var sy = cy + 24;
+                var sx = cx + si * 68;
+                var sy = 220;
                 var isCur = Math.abs(strobeSpeed - speeds[si].value) < 0.05;
-                var pillBg = isCur ? (t.accent2 || t.accent) : withAlpha(t.text, 0.08);
-                var pillTxt = isCur ? '#FFFFFF' : t.text;
-                cv.roundRect(sx, sy, 66, 28, 6, pillBg);
-                cv.text(speeds[si].label, sx + 33, sy + 19, 14, pillTxt, { align: 'center', font: isCur ? 'bold' : 'normal' });
-                controlTapTargets.push({ id: 'speed_' + si, x: sx, y: sy, w: 66, h: 28, speedValue: speeds[si].value });
+                cv.roundRect(sx, sy, 60, 26, 6, isCur ? accent : withAlpha(t.text, 0.08));
+                cv.text(speeds[si].label, sx + 30, sy + 18, 13, isCur ? '#FFF' : t.text, { align: 'center', font: isCur ? 'bold' : 'normal' });
+                ctrlTaps.push({ id: 'speed_' + si, x: sx, y: sy, w: 60, h: 26, speedValue: speeds[si].value });
             }
 
-            cy += 72;
-            cv.text('LIVE', cx, cy + 14, 13, t.dim, { font: 'bold', spacing: 1 });
-            drawLightViz(cv, t, cx, cy + 24);
+            drawLightGrid(cv, t, cx, 262, false);
 
-            if (diagLine) {
-                cv.roundRect(cx, 100, 500, 24, 4, 'rgba(255,153,0,0.15)');
-                cv.text(diagLine, cx + 250, 118, 14, '#FF9900', { align: 'center', font: 'bold' });
+            if (guardsOff()) {
+                cv.text('GUARDS OFF', cx + 180 + 20, 150, 11, withAlpha(t.crit, 0.6), { font: 'bold' });
             }
         }
 
-        function drawLightViz(cv, t, ox, oy) {
-            var carW = 440, carH = 180;
-            cv.roundRect(ox, oy, carW, carH, 12, withAlpha(t.text, 0.04));
-            cv.text('G01', ox + carW / 2, oy + carH / 2 + 5, 18, withAlpha(t.dim, 0.3), { align: 'center', font: 'bold' });
+        /* -- manual page -- */
+        var manualTaps = [];
 
-            var onSet = {};
-            for (var a = 0; a < activeOnIds.length; a++) onSet[activeOnIds[a]] = true;
-
-            var lights = [
-                { id: 'FL_L', label: 'HIGH L', x: 20, y: 20, w: 60, h: 30 },
-                { id: 'FL_R', label: 'HIGH R', x: carW - 80, y: 20, w: 60, h: 30 },
-            ];
-
-            for (var li = 0; li < lights.length; li++) {
-                var l = lights[li];
-                var isOn = !!onSet[l.id];
-                var color = isOn ? '#FFD700' : withAlpha(t.dim, 0.15);
-                cv.roundRect(ox + l.x, oy + l.y, l.w, l.h, 6, color);
-                if (isOn) {
-                    cv.roundRect(ox + l.x - 4, oy + l.y - 4, l.w + 8, l.h + 8, 10, withAlpha('#FFD700', 0.2));
-                }
-                cv.text(l.label, ox + l.x + l.w / 2, oy + l.y + l.h + 14, 11, isOn ? '#FFD700' : withAlpha(t.dim, 0.4), { align: 'center', font: 'bold' });
-            }
-
-            if (!sequencer.running) {
-                cv.text('Tap a pattern and press PLAY', ox + carW / 2, oy + carH + 18, 12, withAlpha(t.dim, 0.5), { align: 'center' });
-            } else {
-                var pat = sequencer.pattern;
-                cv.text(pat ? pat.name : '', ox + carW / 2, oy + carH + 18, 13, t.accent2 || t.accent, { align: 'center', font: 'bold' });
-            }
-
-            if (bdcVariant) {
-                cv.text(bdcVariant.name + ' · IO ' + bdcVariant.ioDid, ox + carW / 2, oy + carH - 10, 10, withAlpha(t.dim, 0.3), { align: 'center' });
-            }
-        }
-
-        var drlTapTargets = [];
-
-        function drawDrlPage(cv, t) {
-            drlTapTargets = [];
+        function drawManualPage(cv, t) {
+            manualTaps = [];
             var accent = t.accent2 || t.accent;
-            var cx = 800;
-            var baseY = 140;
+            cv.text('INDIVIDUAL LIGHTS', 48, 128, 13, t.dim, { font: 'bold', spacing: 1 });
 
-            cv.text('DRL BRIGHTNESS', cx, baseY, 20, t.text, { align: 'center', font: 'bold', spacing: 2 });
-            cv.text('Daytime running light LED intensity', cx, baseY + 24, 13, t.dim, { align: 'center' });
-
-            if (!flmOk && phase !== 'reading' && phase !== 'idle') {
-                cv.text('FLM modules not reachable', cx, baseY + 90, 20, t.crit, { align: 'center', font: 'bold' });
-                cv.text('TASU on BDC2 cannot route to FLM 0x43 / 0x44', cx, baseY + 116, 13, t.dim, { align: 'center' });
-                cv.text('DRL coding requires direct diagnostic access to the headlight modules.', cx, baseY + 140, 12, withAlpha(t.dim, 0.6), { align: 'center' });
-                cv.text('Use ISTA or BimmerCode for DRL brightness on this vehicle.', cx, baseY + 160, 12, withAlpha(t.dim, 0.6), { align: 'center' });
+            if (discovered.length === 0) {
+                cv.text('No outputs discovered', 800, 240, 20, t.crit, { align: 'center', font: 'bold' });
+                cv.text(probed ? 'BDC did not accept IOControl on any element' : 'Waiting for probe...', 800, 268, 13, t.dim, { align: 'center' });
                 return;
             }
 
-            var opt = C.OPTIONS[0];
-            var key = C.ECU.FLM_L + ':3100';
-            var block = blocks[key];
-            var raw = block ? C.readBits(block, opt) : null;
-            var curLabel = raw !== null ? C.label(opt, raw) : '--';
+            var cols = Math.min(discovered.length, 6);
+            var cellW = 130, cellH = 60, gap = 10;
+            var totalW = cols * cellW + (cols - 1) * gap;
+            var startX = 800 - totalW / 2;
 
-            cv.text(curLabel, cx, baseY + 100, 44, accent, { align: 'center', font: 'bold' });
-            cv.fillRect(cx - 50, baseY + 114, 100, 2, withAlpha(accent, 0.25));
+            for (var i = 0; i < discovered.length; i++) {
+                var d = discovered[i];
+                var col = i % cols;
+                var row = Math.floor(i / cols);
+                var x = startX + col * (cellW + gap);
+                var y = 150 + row * (cellH + gap);
+                var isOn = sequencer.isOn(d.elem);
 
-            var barTrackW = 540, barH = 10;
-            var barX = cx - barTrackW / 2;
-            var barY = baseY + 140;
-            var pctVal = raw !== null ? raw : 0;
-            var barW = Math.round(barTrackW * pctVal / 100);
-            cv.roundRect(barX, barY, barTrackW, barH, 5, withAlpha(t.dim, 0.1));
-            if (barW > 0) cv.roundRect(barX, barY, barW, barH, 5, withAlpha(accent, 0.5));
-
-            var choices = opt.choices;
-            var pillW = 100, pillH = 40, pillGap = 14;
-            var totalW = choices.length * pillW + (choices.length - 1) * pillGap;
-            var startX = cx - totalW / 2;
-            var pillY = baseY + 174;
-
-            for (var i = 0; i < choices.length; i++) {
-                var px = startX + i * (pillW + pillGap);
-                var isCur = raw === choices[i].value;
-                var bg = isCur ? accent : withAlpha(t.text, 0.06);
-                cv.roundRect(px, pillY, pillW, pillH, 8, bg);
-                if (isCur) {
-                    cv.roundRect(px - 1, pillY - 1, pillW + 2, pillH + 2, 9, withAlpha(accent, 0.3));
-                    cv.roundRect(px, pillY, pillW, pillH, 8, accent);
+                var bg = isOn ? accent : withAlpha(t.text, 0.06);
+                cv.roundRect(x, y, cellW, cellH, 8, bg);
+                if (isOn) {
+                    cv.roundRect(x - 2, y - 2, cellW + 4, cellH + 4, 10, withAlpha(accent, 0.3));
+                    cv.roundRect(x, y, cellW, cellH, 8, accent);
                 }
-                var label = choices[i].value + '%';
-                cv.text(label, px + pillW / 2, pillY + 27, 17, isCur ? '#FFFFFF' : t.text, { align: 'center', font: isCur ? 'bold' : 'normal' });
-                drlTapTargets.push({ index: i, x: px, y: pillY, w: pillW, h: pillH, value: choices[i].value });
+                cv.text(d.name, x + cellW / 2, y + 28, 15, isOn ? '#FFF' : t.text, { align: 'center', font: 'bold' });
+                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cellW / 2, y + 46, 10, isOn ? withAlpha('#FFF', 0.6) : t.dim, { align: 'center' });
+
+                manualTaps.push({ elem: d.elem, x: x, y: y, w: cellW, h: cellH });
             }
 
-            cv.text('Applies to both FLM headlight modules', cx, pillY + pillH + 24, 12, withAlpha(t.dim, 0.5), { align: 'center' });
+            var restoreY = 150 + (Math.floor((discovered.length - 1) / cols) + 1) * (cellH + gap) + 10;
+            var restoreW = 200, restoreH = 36;
+            var restoreX = 800 - restoreW / 2;
+            cv.roundRect(restoreX, restoreY, restoreW, restoreH, 8, manualSession ? t.crit : withAlpha(t.text, 0.06));
+            cv.text('RESTORE ALL', restoreX + restoreW / 2, restoreY + 24, 15, manualSession ? '#FFF' : t.dim, { align: 'center', font: 'bold' });
+            manualTaps.push({ id: 'restore', x: restoreX, y: restoreY, w: restoreW, h: restoreH });
+
+            if (guardsOff()) {
+                cv.text('GUARDS OFF', 1500, 128, 11, withAlpha(t.crit, 0.6), { align: 'right', font: 'bold' });
+            }
         }
 
-        function drawStatus(cv, t) {
-            if (!statusMsg || Date.now() - statusAt > 5000) return;
-            var fade = Math.max(0, 1 - (Date.now() - statusAt - 3000) / 2000);
-            var alpha = Math.min(1, fade);
-            var bg = writing ? withAlpha(t.warn, 0.15 * alpha) : withAlpha(t.text, 0.08 * alpha);
-            cv.roundRect(40, H - 56, 1520, 40, 8, bg);
-            cv.text(statusMsg, 800, H - 28, 16, withAlpha(t.text, alpha), { align: 'center' });
+        function drawLightGrid(cv, t, ox, oy, interactive) {
+            if (discovered.length === 0) {
+                cv.text(probed ? 'No outputs found' : 'Probing...', ox + 170, oy + 40, 13, t.dim, { align: 'center' });
+                return;
+            }
+            var cols = Math.min(discovered.length, 4);
+            var cw = 76, ch = 32, gap = 6;
+
+            var onSet = {};
+            for (var a = 0; a < activeElems.length; a++) onSet[activeElems[a]] = true;
+
+            for (var i = 0; i < discovered.length; i++) {
+                var d = discovered[i];
+                var col = i % cols;
+                var row = Math.floor(i / cols);
+                var x = ox + col * (cw + gap);
+                var y = oy + row * (ch + gap);
+                var isOn = !!onSet[d.elem];
+                var color = isOn ? '#FFD700' : withAlpha(t.dim, 0.12);
+                cv.roundRect(x, y, cw, ch, 5, color);
+                if (isOn) cv.roundRect(x - 2, y - 2, cw + 4, ch + 4, 7, withAlpha('#FFD700', 0.15));
+                cv.text(d.name, x + cw / 2, y + 15, 10, isOn ? '#000' : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold' });
+                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cw / 2, y + 27, 8, isOn ? withAlpha('#000', 0.5) : withAlpha(t.dim, 0.3), { align: 'center' });
+            }
         }
 
         var drawn = -1;
@@ -426,47 +355,47 @@ mgu.run({
             drawn = version;
             var t = ctx.theme(), cv = ctx.canvas(W, H).clear(t.bg);
             drawHeader(cv, t);
-            if (page === 0) drawStrobePage(cv, t);
-            else drawDrlPage(cv, t);
-            drawStatus(cv, t);
+            if (page === 0) drawPatternsPage(cv, t);
+            else drawManualPage(cv, t);
             var badges = [];
             if (sequencer.running) badges.push({ text: 'PLAYING', color: 'accent2' });
-            if (writing) badges.push({ text: 'WRITING', color: 'accent2' });
+            if (manualSession) badges.push({ text: 'MANUAL', color: 'accent2' });
             G.frame(cv, t, TABS, page, badges);
             await ui.image('MAIN_GFX', cv);
         }
 
+        /* ---- tap handling ---- */
         ctx.onTap(function (x, y) {
             if (page === 0) {
-                for (var i = 0; i < patternTapTargets.length; i++) {
-                    var pt = patternTapTargets[i];
-                    if (y >= pt.y && y < pt.y + pt.h && x >= 40 && x < 540) {
-                        selectedPattern = pt.index;
-                        changed();
-                        return;
+                for (var i = 0; i < patTaps.length; i++) {
+                    var pt = patTaps[i];
+                    if (y >= pt.y && y < pt.y + pt.h && x >= 40 && x < 500) {
+                        selectedPattern = pt.index; changed(); return;
                     }
                 }
-                for (var j = 0; j < controlTapTargets.length; j++) {
-                    var ct = controlTapTargets[j];
+                for (var j = 0; j < ctrlTaps.length; j++) {
+                    var ct = ctrlTaps[j];
                     if (x >= ct.x && x < ct.x + ct.w && y >= ct.y && y < ct.y + ct.h) {
                         if (ct.id === 'play_stop') {
                             if (sequencer.running) stopStrobe();
-                            else { diagLine = 'PLAY tapped...'; changed(); startStrobe(); }
+                            else { diagLine = 'PLAY...'; changed(); startStrobe(); }
                         } else if (ct.speedValue !== undefined) {
                             strobeSpeed = ct.speedValue;
-                            if (sequencer.running) {
-                                sequencer.speedScale = strobeSpeed;
-                            }
+                            if (sequencer.running) sequencer.speedScale = strobeSpeed;
                             changed();
                         }
                         return;
                     }
                 }
             } else if (page === 1) {
-                for (var k = 0; k < drlTapTargets.length; k++) {
-                    var dt = drlTapTargets[k];
-                    if (x >= dt.x && x < dt.x + dt.w && y >= dt.y && y < dt.y + dt.h) {
-                        writeDrl(dt.value);
+                for (var k = 0; k < manualTaps.length; k++) {
+                    var mt = manualTaps[k];
+                    if (x >= mt.x && x < mt.x + mt.w && y >= mt.y && y < mt.y + mt.h) {
+                        if (mt.id === 'restore') {
+                            manualRestoreAll();
+                        } else {
+                            manualToggle(mt.elem);
+                        }
                         return;
                     }
                 }
@@ -474,28 +403,28 @@ mgu.run({
         });
 
         ui.onClick('BTN_REFRESH', function () {
-            phase = 'idle';
-            bdcOk = false;
-            flmOk = false;
-            bdcVariant = null;
-            blocks = {};
-            linkInited = false;
-            diagLink.wake();
-            poll();
-            changed();
+            if (sequencer.running) stopStrobe();
+            if (manualSession) manualRestoreAll();
+            phase = 'idle'; bdcOk = false; bdcVariant = null; discovered = [];
+            probed = false; linkInited = false; diagLink.wake();
+            diagLine = 'reconnecting...';
+            poll(); changed();
         });
         ui.onClick('BTN_STOP', function () {
             if (sequencer.running) stopStrobe();
+            if (manualSession) manualRestoreAll();
         });
         ctx.onTab(function (i) {
             if (i !== page) {
-                page = i;
-                changed();
+                if (sequencer.running) stopStrobe();
+                if (manualSession) manualRestoreAll();
+                page = i; changed();
             }
         });
         ctx.onLayout(changed);
         settings.onChange(function () {
             if (sequencer.running) stopStrobe();
+            if (manualSession) manualRestoreAll();
             changed();
         });
 
@@ -503,6 +432,6 @@ mgu.run({
         var redraw = function () { changed(); setTimeout(changed, 600); };
         ui.onVisible(function (name, on) { if (name === 'MAIN' && on) { redraw(); setTimeout(poll, 800); } });
         if (ui.onFocus) ui.onFocus(function (name, on) { if (name === 'MAIN' && on) redraw(); });
-        render(true).then(function () { log.info('first frame done'); }).catch(function (e) { log.warn('first render: ' + e); });
+        render(true).catch(function (e) { log.warn('first render: ' + e); });
     },
 });
