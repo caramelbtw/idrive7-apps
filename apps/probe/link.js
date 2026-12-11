@@ -144,17 +144,8 @@ const ID_DIDS = Object.freeze([
 /** Status DIDs to monitor during logging — broad coverage across common ranges. */
 const LOG_DIDS = Object.freeze([
     '1000', '1001', '1002', '1003', '1004', '1005', '1006', '1007',
-    '1008', '1009', '100A', '100B', '100C', '100D', '100E', '100F',
-    '2000', '2001', '2002', '2003', '2004', '2005', '2006', '2007',
-    '2008', '2009', '200A', '200B', '200C', '200D', '200E', '200F',
-    '3000', '3001', '3002', '3003', '3004', '3005', '3006', '3007',
-    '3100', '3101', '3102', '3103',
-    '6000', '6001', '6002', '6003', '6004', '6005', '6006', '6007',
-    '60FD', '60FE', '60FF', '6100', '6101', '6102', '6103', '6104',
-    '6105', '6106', '6107', '6108', '6109', '610A',
-    'D000', 'D001', 'D002', 'D003', 'D004', 'D005', 'D006', 'D007',
-    'D100', 'D101', 'D102', 'D103',
-    'F190', 'F40C', 'F411', 'F441', 'F446',
+    '2000', '2001', '2002', '2003',
+    '6000', '6001', '6002', '6003',
 ]);
 
 var hx = function (n) { return Number.isInteger(n) ? n.toString(16).toUpperCase().padStart(2, '0') : String(n); };
@@ -392,18 +383,21 @@ class ProbeLink {
 
     /**
      * Start logging: snapshot current status DIDs from selected ECU addresses.
-     * Skips the rest of a DID range after 3 consecutive misses.
+     * Skips the rest of a DID prefix after 3 consecutive misses.
+     * onProgress(ecuIndex, ecuCount, snapshotCount) called per ECU.
      */
-    async startLog(ecus) {
+    async startLog(ecus, onProgress) {
         this._logging = true;
         this._logEntries = [];
         this._snapshot = {};
         var ts = Date.now();
         for (var i = 0; i < ecus.length; i++) {
+            if (!this._logging) break;
             var addr = ecus[i];
             var misses = 0;
             var lastPrefix = '';
             for (var j = 0; j < LOG_DIDS.length; j++) {
+                if (!this._logging) break;
                 var did = LOG_DIDS[j];
                 var prefix = did.substring(0, 2);
                 if (prefix !== lastPrefix) { misses = 0; lastPrefix = prefix; }
@@ -419,28 +413,29 @@ class ProbeLink {
                     misses++;
                 }
             }
+            if (onProgress) onProgress(i + 1, ecus.length, Object.keys(this._snapshot).length);
         }
     }
 
     async pollLog(ecus) {
         if (!this._logging) return;
         var ts = Date.now();
-        for (var i = 0; i < ecus.length; i++) {
-            var addr = ecus[i];
-            for (var j = 0; j < LOG_DIDS.length; j++) {
-                var did = LOG_DIDS[j];
-                var key = hx(addr) + ':' + did;
-                if (!(key in this._snapshot)) continue;
-                var bytes = await this.readDid(addr, did);
-                if (!bytes) continue;
-                var hexStr = bytes.map(function (b) { return hx(b); }).join(' ');
-                if (hexStr !== this._snapshot[key]) {
-                    this._logEntries.push({
-                        ts: ts, addr: addr, did: did, type: 'change',
-                        before: this._snapshot[key], after: hexStr,
-                    });
-                    this._snapshot[key] = hexStr;
-                }
+        var keys = Object.keys(this._snapshot);
+        for (var k = 0; k < keys.length; k++) {
+            if (!this._logging) break;
+            var key = keys[k];
+            var parts = key.split(':');
+            var addr = parseInt(parts[0], 16);
+            var did = parts[1];
+            var bytes = await this.readDid(addr, did);
+            if (!bytes) continue;
+            var hexStr = bytes.map(function (b) { return hx(b); }).join(' ');
+            if (hexStr !== this._snapshot[key]) {
+                this._logEntries.push({
+                    ts: ts, addr: addr, did: did, type: 'change',
+                    before: this._snapshot[key], after: hexStr,
+                });
+                this._snapshot[key] = hexStr;
             }
         }
     }

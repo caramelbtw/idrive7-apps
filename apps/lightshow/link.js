@@ -1,15 +1,13 @@
 'use strict';
 /**
- * link.js - diagnostic link for LightShow.
+ * link.js — diagnostic link for LightShow.
  *
  * Services:
  *   0x10  DiagnosticSessionControl (01 default, 03 extended)
- *   0x22  ReadDataByIdentifier  (FLM DRL coding block)
- *   0x2E  WriteDataByIdentifier (FLM DRL coding block)
- *   0x2F  InputOutputControlByIdentifier (BDC light outputs for strobe)
- *   0x22 F150  ECU identification
- *
- * Only the ECUs and DIDs in TARGETS / ALLOWED are permitted.
+ *   0x22  ReadDataByIdentifier
+ *   0x2E  WriteDataByIdentifier (DRL coding, light functions, light show)
+ *   0x2F  InputOutputControlByIdentifier (BDC digital outputs)
+ *   0x3E  TesterPresent
  */
 const { Diag, replyTo } = require('./kit/diag');
 
@@ -19,19 +17,21 @@ const TARGETS = Object.freeze({
     0x44: 'FLM headlight R',
 });
 
-// coding DIDs (0x22 / 0x2E)
 const CODING_DIDS = Object.freeze({
     0x43: ['3100'],
     0x44: ['3100'],
 });
 
-// IOControl DIDs (0x2F) - BDC light outputs
+const READ_DIDS = Object.freeze({
+    0x40: ['4500', 'E3B9', 'D542', 'D667', 'D631'],
+});
+
+const WRITE_DIDS = Object.freeze({
+    0x40: ['D542', '4530'],
+});
+
 const IO_DIDS = Object.freeze({
-    0x40: [
-        '60FD', '60FE', '60FF', '6100', '6101', '6102',
-        '6103', '6104', '6105', '6106', '6107', '6108',
-        '6109', '610A',
-    ],
+    0x40: ['4501', 'E3B5'],
 });
 
 const LINKS = new WeakMap();
@@ -47,18 +47,24 @@ function check(target, sid, data) {
             throw new Error('10 ' + data.map(hx).join(' ') + ' not allowed');
         return;
     }
+    if (sid === 0x3E) {
+        if (data.length !== 1 || data[0] !== 0x00)
+            throw new Error('3E only allows 00');
+        return;
+    }
     if (sid === 0x22) {
         if (data.length < 2) throw new Error('22 needs at least 2 bytes');
         if (data[0] === 0xF1 && data[1] === 0x50) return;
+        if (data[0] === 0xF1 && data[1] === 0x86) return;
         var did = hx(data[0]) + hx(data[1]);
-        var allowed = CODING_DIDS[target] || [];
+        var allowed = (READ_DIDS[target] || []).concat(CODING_DIDS[target] || []);
         if (allowed.indexOf(did) < 0) throw new Error('22 ' + did + ' not allowed for ' + hx(target));
         return;
     }
     if (sid === 0x2E) {
         if (data.length < 3) throw new Error('2E needs DID + at least 1 data byte');
         var did2 = hx(data[0]) + hx(data[1]);
-        var allowed2 = CODING_DIDS[target] || [];
+        var allowed2 = (WRITE_DIDS[target] || []).concat(CODING_DIDS[target] || []);
         if (allowed2.indexOf(did2) < 0) throw new Error('2E ' + did2 + ' not allowed for ' + hx(target));
         return;
     }
@@ -116,10 +122,12 @@ class CoderLink {
                 self.stats.sent++;
                 if (sid === 0x2E) self.stats.writes++;
                 if (sid === 0x2F) self.stats.io++;
+                var timeout = sid === 0x2F ? 2000
+                    : sid === 0x2E ? 6000
+                    : sid === 0x3E ? 1500
+                    : self.timeoutMs;
                 var uds = await LINKS.get(self).physical(
-                    target, sid, d,
-                    sid === 0x2F ? 2000 : (sid === 0x2E ? 6000 : self.timeoutMs),
-                    replyTo(sid, d)
+                    target, sid, d, timeout, replyTo(sid, d)
                 );
                 if (!uds) { self.stats.missed++; self.misses[target] = (self.misses[target] || 0) + 1; return null; }
                 self.misses[target] = 0;
@@ -155,14 +163,12 @@ class CoderLink {
         return true;
     }
 
-    /** IOControl: shortTermAdjustment (on/off) for a light output. */
-    async ioControl(ecu, did, on) {
+    async ioControl(ecu, did, element, on) {
         var d1 = parseInt(did.slice(0, 2), 16), d2 = parseInt(did.slice(2, 4), 16);
-        var r = await this.ask(ecu, 0x2F, [d1, d2, 0x03, on ? 0x01 : 0x00]);
+        var r = await this.ask(ecu, 0x2F, [d1, d2, 0x03, element, on ? 0x01 : 0x00]);
         return r && r[0] === 0x6F;
     }
 
-    /** IOControl: return control to ECU for a light output. */
     async ioRestore(ecu, did) {
         var d1 = parseInt(did.slice(0, 2), 16), d2 = parseInt(did.slice(2, 4), 16);
         var r = await this.ask(ecu, 0x2F, [d1, d2, 0x00]);
@@ -182,4 +188,4 @@ class CoderLink {
     }
 }
 
-module.exports = { CoderLink, check, TARGETS, CODING_DIDS, IO_DIDS };
+module.exports = { CoderLink, check, TARGETS, CODING_DIDS, IO_DIDS, READ_DIDS, WRITE_DIDS };

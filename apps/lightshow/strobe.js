@@ -1,239 +1,282 @@
 'use strict';
 /**
- * strobe.js - real-time light control via UDS 0x2F (InputOutputControlByIdentifier).
+ * strobe.js — BDC light control via IOControl (0x2F).
  *
- * G01 X3 BDC light output DIDs. The sequencer fires IOControl commands to toggle
- * individual circuits on/off in timed patterns.
- *
- * 0x2F request:  2F [DID_H] [DID_L] [controlParam] [value?]
- *   controlParam 0x03 = shortTermAdjustment (value 0x01 on, 0x00 off)
- *   controlParam 0x00 = returnControlToECU (no value)
- * Positive response: 6F [DID_H] [DID_L] [controlParam]
+ * Probes BDC digital outputs at startup to discover controllable lights.
+ * IOControl DID 4501 (BDC/BDC_G11) or E3B5 (BDC_G05).
+ * TesterPresent 3E 00 keepalive every 2s.
  */
 
-const ECU_BDC = 0x40;
+var ECU_BDC = 0x40;
 
-const LIGHTS = [
-    { id: 'low_l',    name: 'Low Beam L',    did: '60FD', ecu: ECU_BDC, side: 'left' },
-    { id: 'low_r',    name: 'Low Beam R',    did: '60FE', ecu: ECU_BDC, side: 'right' },
-    { id: 'high_l',   name: 'High Beam L',   did: '60FF', ecu: ECU_BDC, side: 'left' },
-    { id: 'high_r',   name: 'High Beam R',   did: '6100', ecu: ECU_BDC, side: 'right' },
-    { id: 'drl_l',    name: 'DRL L',         did: '6101', ecu: ECU_BDC, side: 'left' },
-    { id: 'drl_r',    name: 'DRL R',         did: '6102', ecu: ECU_BDC, side: 'right' },
-    { id: 'fog_l',    name: 'Fog L',         did: '6103', ecu: ECU_BDC, side: 'left' },
-    { id: 'fog_r',    name: 'Fog R',         did: '6104', ecu: ECU_BDC, side: 'right' },
-    { id: 'turn_l',   name: 'Turn Sig L',    did: '6105', ecu: ECU_BDC, side: 'left' },
-    { id: 'turn_r',   name: 'Turn Sig R',    did: '6106', ecu: ECU_BDC, side: 'right' },
-    { id: 'tail_l',   name: 'Tail L',        did: '6107', ecu: ECU_BDC, side: 'left' },
-    { id: 'tail_r',   name: 'Tail R',        did: '6108', ecu: ECU_BDC, side: 'right' },
-    { id: 'plate',    name: 'License Plate',  did: '6109', ecu: ECU_BDC, side: 'center' },
-    { id: 'rear_fog', name: 'Rear Fog',      did: '610A', ecu: ECU_BDC, side: 'center' },
-];
+var BDC_VARIANTS = {
+    '0F19C0': { name: 'BDC',      ioDid: '4501', readDid: '4500' },
+    '0F2050': { name: 'BDC_G11',  ioDid: '4501', readDid: '4500' },
+    '0F2680': { name: 'BDC_G05',  ioDid: 'E3B5', readDid: 'E3B9' },
+};
 
-const byId = {};
-LIGHTS.forEach(function (l) { byId[l.id] = l; });
+var ELEM_NAMES = {
+    0x01: 'Park L',   0x02: 'Park R',
+    0x03: 'Low L',    0x04: 'Low R',
+    0x05: 'DRL L',    0x06: 'DRL R',
+    0x07: 'High L',   0x08: 'High R',
+    0x09: 'Turn L',   0x0A: 'Turn R',
+    0x0B: 'Fog L',    0x0C: 'Fog R',
+    0x0D: 'Tail L',   0x0E: 'Tail R',
+    0x0F: 'Brake',    0x10: 'Reverse',
+    0x11: 'Rear Fog', 0x12: 'Plate',
+};
 
-const LEFT  = LIGHTS.filter(function (l) { return l.side === 'left'; }).map(function (l) { return l.id; });
-const RIGHT = LIGHTS.filter(function (l) { return l.side === 'right'; }).map(function (l) { return l.id; });
-const FRONT = ['low_l', 'low_r', 'high_l', 'high_r', 'drl_l', 'drl_r', 'fog_l', 'fog_r'];
-const REAR  = ['tail_l', 'tail_r', 'plate', 'rear_fog'];
-const ALL   = LIGHTS.map(function (l) { return l.id; });
+var ALL = -1;
 
-/**
- * Patterns: array of steps. Each step = { on: [ids], ms: duration }.
- * Lights not in `on` are turned off for that step. Pattern loops until stopped.
- * `speed` is the base ms per step (user can scale it).
- */
-const PATTERNS = [
+var PATTERNS = [
     {
-        id: 'wig_wag',
-        name: 'Wig-Wag',
-        description: 'Tow truck / safety car: left-right, up-down, inner-outer',
-        speed: 100,
-        steps: [
-            // left-right alternating (front + rear)
-            { on: ['low_l', 'high_l', 'drl_l', 'fog_l', 'tail_l', 'turn_l'] },
-            { on: ['low_r', 'high_r', 'drl_r', 'fog_r', 'tail_r', 'turn_r'] },
-            // up-down alternating
-            { on: ['high_l', 'high_r', 'drl_l', 'drl_r', 'plate'] },
-            { on: ['low_l', 'low_r', 'fog_l', 'fog_r', 'tail_l', 'tail_r', 'rear_fog'] },
-            // inner-outer alternating
-            { on: ['drl_l', 'drl_r', 'fog_l', 'fog_r', 'plate', 'rear_fog'] },
-            { on: ['high_l', 'high_r', 'low_l', 'low_r', 'tail_l', 'tail_r', 'turn_l', 'turn_r'] },
-            // rapid left-right double flash
-            { on: ['low_l', 'high_l', 'drl_l', 'fog_l', 'tail_l', 'turn_l'] },
-            { on: [] },
-            { on: ['low_l', 'high_l', 'drl_l', 'fog_l', 'tail_l', 'turn_l'] },
-            { on: [] },
-            { on: ['low_r', 'high_r', 'drl_r', 'fog_r', 'tail_r', 'turn_r'] },
-            { on: [] },
-            { on: ['low_r', 'high_r', 'drl_r', 'fog_r', 'tail_r', 'turn_r'] },
-            { on: [] },
-        ],
+        id: 'wig_wag', name: 'Wig-Wag',
+        description: 'Alternating high beam L-R',
+        speed: 150,
+        steps: [{ on: [0x07] }, { on: [0x08] }],
     },
     {
-        id: 'dual_flash',
-        name: 'Dual Flash',
-        description: 'All lights flash on and off together',
+        id: 'all_flash', name: 'All Flash',
+        description: 'All lights flash together',
         speed: 200,
-        steps: [
-            { on: ALL.slice() },
-            { on: [] },
-        ],
+        steps: [{ on: ALL }, { on: [] }],
     },
     {
-        id: 'drl_alternate',
-        name: 'DRL Alternate',
-        description: 'DRLs alternate left and right',
-        speed: 180,
-        steps: [
-            { on: ['drl_l'] },
-            { on: ['drl_r'] },
-        ],
+        id: 'strobe', name: 'Strobe',
+        description: 'Rapid all-light strobe',
+        speed: 80,
+        steps: [{ on: ALL }, { on: [] }],
     },
     {
-        id: 'front_rear',
-        name: 'Front / Rear',
-        description: 'Front lights then rear lights',
-        speed: 250,
-        steps: [
-            { on: FRONT.slice() },
-            { on: REAR.slice() },
-        ],
-    },
-    {
-        id: 'sequential',
-        name: 'Sequential',
-        description: 'Lights sweep left to right then right to left',
-        speed: 120,
-        steps: [
-            { on: ['low_l', 'drl_l', 'fog_l', 'tail_l'] },
-            { on: ['low_l', 'drl_l', 'low_r', 'drl_r'] },
-            { on: ['low_r', 'drl_r', 'fog_r', 'tail_r'] },
-            { on: ['low_r', 'drl_r', 'low_l', 'drl_l'] },
-        ],
-    },
-    {
-        id: 'strobe_front',
-        name: 'Strobe Front',
-        description: 'Rapid high beam strobe',
+        id: 'police', name: 'Police',
+        description: '4-burst alternating L-R',
         speed: 80,
         steps: [
-            { on: ['high_l', 'high_r'] },
-            { on: [] },
+            { on: [0x07] }, { on: [] }, { on: [0x07] }, { on: [] },
+            { on: [0x07] }, { on: [] }, { on: [0x07] }, { on: [] },
+            { on: [0x08] }, { on: [] }, { on: [0x08] }, { on: [] },
+            { on: [0x08] }, { on: [] }, { on: [0x08] }, { on: [] },
         ],
     },
     {
-        id: 'police',
-        name: 'Red & Blue',
-        description: 'Alternating left-right rapid flash',
-        speed: 100,
+        id: 'sweep', name: 'Sweep',
+        description: 'Each light in sequence',
+        speed: 200,
+        steps: 'sweep',
+    },
+    {
+        id: 'sos', name: 'SOS',
+        description: 'Morse SOS pattern',
+        speed: 120,
         steps: [
-            { on: ['low_l', 'high_l', 'drl_l', 'turn_l'] },
-            { on: [] },
-            { on: ['low_r', 'high_r', 'drl_r', 'turn_r'] },
-            { on: [] },
+            { on: ALL }, { on: [] }, { on: ALL }, { on: [] }, { on: ALL }, { on: [] },
+            { on: [] }, { on: [] }, { on: [] },
+            { on: ALL }, { on: ALL }, { on: ALL }, { on: [] },
+            { on: ALL }, { on: ALL }, { on: ALL }, { on: [] },
+            { on: ALL }, { on: ALL }, { on: ALL }, { on: [] },
+            { on: [] }, { on: [] }, { on: [] },
+            { on: ALL }, { on: [] }, { on: ALL }, { on: [] }, { on: ALL }, { on: [] },
+            { on: [] }, { on: [] }, { on: [] }, { on: [] }, { on: [] }, { on: [] }, { on: [] },
         ],
     },
     {
-        id: 'random',
-        name: 'Random',
-        description: 'Random lights at random intervals',
+        id: 'random', name: 'Random',
+        description: 'Random subset each step',
         speed: 160,
-        steps: null, // generated at runtime
+        steps: 'random',
     },
 ];
 
-function randomStep() {
+function probeElements(link, ioDid, log, onProgress) {
+    var d1 = parseInt(ioDid.slice(0, 2), 16);
+    var d2 = parseInt(ioDid.slice(2, 4), 16);
+    var found = [];
+    var i = 0;
+
+    function next() {
+        if (i > 24) {
+            return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x00]).catch(function () {}).then(function () {
+                return found;
+            });
+        }
+        var elem = i;
+        i++;
+        if (elem === 0) return next();
+        if (onProgress) onProgress(elem, 24);
+        return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x03, elem, 0x01]).then(function (r) {
+            if (r && r[0] === 0x6F) {
+                var name = ELEM_NAMES[elem] || ('Out 0x' + elem.toString(16).toUpperCase());
+                found.push({ elem: elem, name: name });
+                log.info('probe: elem ' + elem.toString(16) + ' = ' + name);
+            }
+            return next();
+        }).catch(function () {
+            return next();
+        });
+    }
+    return next();
+}
+
+function resolveOn(on, discovered) {
+    if (on === ALL) return discovered.map(function (d) { return d.elem; });
+    if (!Array.isArray(on)) return [];
+    return on.filter(function (e) {
+        return discovered.some(function (d) { return d.elem === e; });
+    });
+}
+
+function getSteps(pattern, discovered) {
+    if (pattern.steps === 'sweep') {
+        var s = discovered.map(function (d) { return { on: [d.elem] }; });
+        s.push({ on: [] });
+        return s;
+    }
+    if (pattern.steps === 'random') return null;
+    return pattern.steps;
+}
+
+function randomStep(discovered) {
     var on = [];
-    for (var i = 0; i < ALL.length; i++) {
-        if (Math.random() > 0.5) on.push(ALL[i]);
+    for (var i = 0; i < discovered.length; i++) {
+        if (Math.random() > 0.5) on.push(discovered[i].elem);
     }
     return { on: on };
 }
 
-/**
- * Sequencer: runs a pattern by sending 0x2F IOControl commands through the link.
- */
-class Sequencer {
-    constructor(link, log) {
-        this.link = link;
-        this.log = log;
-        this.running = false;
-        this.pattern = null;
-        this.speedScale = 1.0;
-        this.step = 0;
-        this._timer = null;
-        this._controlled = {}; // id -> true for lights we took control of
-        this.onStep = null; // callback(stepIndex, onIds)
-    }
-
-    async start(pattern, speedScale) {
-        if (this.running) await this.stop();
-        this.pattern = pattern;
-        this.speedScale = speedScale || 1.0;
-        this.step = 0;
-        this.running = true;
-        this.log.info('strobe start: ' + pattern.name);
-        this._run();
-    }
-
-    async stop() {
-        this.running = false;
-        if (this._timer) { clearTimeout(this._timer); this._timer = null; }
-        await this._restoreAll();
-        this.pattern = null;
-        this.step = 0;
-        this.log.info('strobe stop');
-    }
-
-    _run() {
-        if (!this.running || !this.pattern) return;
-        var self = this;
-        var p = this.pattern;
-        var steps = p.steps || [randomStep()];
-        var s = p.id === 'random' ? randomStep() : steps[this.step % steps.length];
-        var ms = Math.round((p.speed || 150) * this.speedScale);
-
-        this._applyStep(s).then(function () {
-            if (!self.running) return;
-            if (self.onStep) self.onStep(self.step, s.on);
-            self.step++;
-            self._timer = setTimeout(function () { self._run(); }, ms);
-        }).catch(function (e) {
-            self.log.warn('strobe step error: ' + e);
-            if (self.running) {
-                self._timer = setTimeout(function () { self._run(); }, ms);
-            }
-        });
-    }
-
-    async _applyStep(s) {
-        var onSet = {};
-        for (var i = 0; i < (s.on || []).length; i++) onSet[s.on[i]] = true;
-        for (var j = 0; j < ALL.length; j++) {
-            var id = ALL[j];
-            var light = byId[id];
-            if (!light) continue;
-            if (onSet[id]) {
-                await this.link.ioControl(light.ecu, light.did, true);
-                this._controlled[id] = true;
-            } else if (this._controlled[id]) {
-                await this.link.ioControl(light.ecu, light.did, false);
-            }
-        }
-    }
-
-    async _restoreAll() {
-        var ids = Object.keys(this._controlled);
-        for (var i = 0; i < ids.length; i++) {
-            var light = byId[ids[i]];
-            if (light) {
-                await this.link.ioRestore(light.ecu, light.did);
-            }
-        }
-        this._controlled = {};
-    }
+function Sequencer(link, log) {
+    this.link = link;
+    this.log = log;
+    this.running = false;
+    this.pattern = null;
+    this.speedScale = 1.0;
+    this.step = 0;
+    this.discovered = [];
+    this.ioDid = '4501';
+    this.onStep = null;
+    this._timer = null;
+    this._tpTimer = null;
+    this._controlled = {};
+    this.startedAt = 0;
+    this.maxRunMs = 0;
 }
 
-module.exports = { LIGHTS, PATTERNS, Sequencer, byId, LEFT, RIGHT, FRONT, REAR, ALL, ECU_BDC };
+Sequencer.prototype.start = function (pattern, speedScale) {
+    var self = this;
+    var p = this.running ? this.stop() : Promise.resolve();
+    return p.then(function () {
+        self.pattern = pattern;
+        self.speedScale = speedScale || 1.0;
+        self.step = 0;
+        self.running = true;
+        self.startedAt = Date.now();
+        self.log.info('strobe start: ' + pattern.name);
+        self._startTP();
+        self._run();
+    });
+};
+
+Sequencer.prototype.stop = function () {
+    this.running = false;
+    this._stopTP();
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    return this._restoreAll();
+};
+
+Sequencer.prototype._startTP = function () {
+    var self = this;
+    this._stopTP();
+    this._tpTimer = setInterval(function () {
+        if (self.running && self.link) {
+            self.link.ask(ECU_BDC, 0x3E, [0x00]).catch(function () {});
+        }
+    }, 2000);
+};
+
+Sequencer.prototype._stopTP = function () {
+    if (this._tpTimer) { clearInterval(this._tpTimer); this._tpTimer = null; }
+};
+
+Sequencer.prototype._run = function () {
+    if (!this.running || !this.pattern) return;
+    if (this.maxRunMs > 0 && Date.now() - this.startedAt > this.maxRunMs) {
+        this.log.info('guard: max duration reached');
+        this.stop();
+        return;
+    }
+    var self = this;
+    var steps = getSteps(this.pattern, this.discovered);
+    var s = (!steps) ? randomStep(this.discovered) : steps[this.step % steps.length];
+    var ms = Math.round((this.pattern.speed || 150) * this.speedScale);
+
+    this._applyStep(s).then(function () {
+        if (!self.running) return;
+        var onElems = resolveOn(s.on, self.discovered);
+        if (self.onStep) self.onStep(self.step, onElems);
+        self.step++;
+        self._timer = setTimeout(function () { self._run(); }, ms);
+    }).catch(function (e) {
+        self.log.warn('step error: ' + e);
+        if (self.running) {
+            self._timer = setTimeout(function () { self._run(); }, ms);
+        }
+    });
+};
+
+Sequencer.prototype._applyStep = function (s) {
+    var onElems = resolveOn(s.on, this.discovered);
+    var onSet = {};
+    var i;
+    for (i = 0; i < onElems.length; i++) onSet[onElems[i]] = true;
+
+    var self = this;
+    var chain = Promise.resolve();
+    for (i = 0; i < this.discovered.length; i++) {
+        (function (d) {
+            var e = d.elem;
+            if (onSet[e]) {
+                chain = chain.then(function () {
+                    self._controlled[e] = true;
+                    return self.link.ioControl(ECU_BDC, self.ioDid, e, true);
+                });
+            } else if (self._controlled[e]) {
+                chain = chain.then(function () {
+                    return self.link.ioControl(ECU_BDC, self.ioDid, e, false);
+                });
+            }
+        })(this.discovered[i]);
+    }
+    return chain;
+};
+
+Sequencer.prototype._restoreAll = function () {
+    this._controlled = {};
+    return this.link.ioRestore(ECU_BDC, this.ioDid).catch(function () {});
+};
+
+// manual mode: toggle a single element
+Sequencer.prototype.manualOn = function (elem) {
+    this._controlled[elem] = true;
+    return this.link.ioControl(ECU_BDC, this.ioDid, elem, true);
+};
+
+Sequencer.prototype.manualOff = function (elem) {
+    delete this._controlled[elem];
+    return this.link.ioControl(ECU_BDC, this.ioDid, elem, false);
+};
+
+Sequencer.prototype.isOn = function (elem) {
+    return !!this._controlled[elem];
+};
+
+module.exports = {
+    ECU_BDC: ECU_BDC,
+    BDC_VARIANTS: BDC_VARIANTS,
+    ELEM_NAMES: ELEM_NAMES,
+    PATTERNS: PATTERNS,
+    ALL: ALL,
+    Sequencer: Sequencer,
+    probeElements: probeElements,
+    resolveOn: resolveOn,
+    getSteps: getSteps,
+};

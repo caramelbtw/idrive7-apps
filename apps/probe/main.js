@@ -247,19 +247,26 @@ mgu.run({
             logDiffs = [];
             logSnapshotCount = 0;
             logStartTime = Date.now();
-            logStatus = 'Snapshot: ' + addrs.length + ' ECU' + (addrs.length === 1 ? '' : 's') + '...';
+            logStatus = 'Snapshot: ECU 0/' + addrs.length + '...';
             changed();
 
             try {
-                await link.startLog(addrs);
+                await link.startLog(addrs, function (ecuDone, ecuTotal, snapCount) {
+                    logSnapshotCount = snapCount;
+                    logStatus = 'Snapshot: ECU ' + ecuDone + '/' + ecuTotal + ' (' + snapCount + ' DIDs)...';
+                    changed();
+                });
+                if (!logging) return;
                 logSnapshotCount = link.getLog().filter(function (e) { return e.type === 'snapshot'; }).length;
-                logStatus = 'Logging ' + addrs.length + ' ECU' + (addrs.length === 1 ? '' : 's') + ' (' + logSnapshotCount + ' DIDs)... perform an action, then stop.';
+                logStatus = 'Logging (' + logSnapshotCount + ' DIDs)... perform an action, then stop.';
                 changed();
+                var polling = false;
                 logPollTimer = setInterval(function () {
-                    if (!logging) return;
+                    if (!logging || polling) return;
+                    polling = true;
                     link.pollLog(addrs).catch(function (e) {
                         log.warn('poll log error: ' + e);
-                    }).then(function () { changed(); });
+                    }).then(function () { polling = false; changed(); });
                 }, 2000);
             } catch (e) {
                 logStatus = 'Log start error: ' + e.message;
@@ -309,6 +316,9 @@ mgu.run({
 
         var scanTapTargets = [];
         var refreshTapTarget = null;
+        var scanScrollY = 0;
+        var ROW_H = 36;
+        var LIST_TOP = 138;
 
         function drawScanPage(cv, t) {
             scanTapTargets = [];
@@ -357,12 +367,17 @@ mgu.run({
             cv.text('SGBD', 600, 128, 15, t.dim, { font: 'bold', spacing: 1 });
             cv.text('STATUS', 900, 128, 15, t.dim, { font: 'bold', spacing: 1 });
 
-            var maxVisible = Math.floor((H - 150) / 36);
-            var shown = ecus.slice(0, maxVisible);
+            var contentH = ecus.length * ROW_H;
+            var viewH = H - LIST_TOP;
+            var maxScroll = Math.max(0, contentH - viewH);
+            scanScrollY = G.clamp(scanScrollY, 0, maxScroll);
+            var firstRow = Math.floor(scanScrollY / ROW_H);
+            var lastRow = Math.min(ecus.length - 1, Math.ceil((scanScrollY + viewH) / ROW_H));
 
-            for (var i = 0; i < shown.length; i++) {
-                var ecu = shown[i];
-                var y = 138 + i * 36;
+            for (var i = firstRow; i <= lastRow; i++) {
+                var ecu = ecus[i];
+                var y = LIST_TOP + i * ROW_H - scanScrollY;
+                if (y + 32 < LIST_TOP || y > H) continue;
                 var isSelected = i === selectedIdx;
                 var bg = isSelected ? withAlpha(accent, 0.15) : withAlpha(t.text, 0.03);
                 cv.roundRect(40, y, 1520, 32, 6, bg);
@@ -374,8 +389,12 @@ mgu.run({
                 G.pill(cv, t, 880, y + 3, 90, 26, ecu.online ? 'ONLINE' : 'OFFLINE', { color: sc, size: 14 });
                 scanTapTargets.push({ index: i, y: y, h: 32 });
             }
-            if (ecus.length > maxVisible) {
-                cv.text('+' + (ecus.length - maxVisible) + ' more', 1552, H - 20, 16, t.dim, { align: 'right' });
+
+            if (maxScroll > 0) {
+                var barH = Math.max(20, viewH * viewH / contentH);
+                var barY = LIST_TOP + (scanScrollY / maxScroll) * (viewH - barH);
+                cv.roundRect(1564, barY, 4, barH, 2, withAlpha(t.text, 0.2));
+                cv.text(ecus.length + ' ECUs', 1552, 128, 13, t.dim, { align: 'right' });
             }
         }
 
@@ -728,7 +747,7 @@ mgu.run({
                     if (x >= rt.x && x < rt.x + rt.w && y >= rt.y && y < rt.y + rt.h) {
                         phase = 'idle'; ecus = []; selectedIdx = -1; ecuDetail = [];
                         ecuServices = []; servicesLoaded = false; didResults = [];
-                        faults = null;
+                        faults = null; scanScrollY = 0;
                         doScan(); changed(); return;
                     }
                 }
@@ -805,7 +824,7 @@ mgu.run({
             if (page === 0) {
                 phase = 'idle'; ecus = []; selectedIdx = -1; ecuDetail = [];
                 ecuServices = []; servicesLoaded = false; didResults = [];
-                faults = null;
+                faults = null; scanScrollY = 0;
                 doScan();
             } else if (page === 1) {
                 ecuDetail = []; ecuServices = []; servicesLoaded = false;
@@ -824,6 +843,17 @@ mgu.run({
             if (logging) stopLogging();
             else startLogging();
             changed();
+        });
+
+        ctx.onScroll(function (dy) {
+            if (page === 0 && ecus.length > 0) {
+                var contentH = ecus.length * ROW_H;
+                var viewH = H - LIST_TOP;
+                var maxScroll = Math.max(0, contentH - viewH);
+                var next = G.clamp(scanScrollY + dy, 0, maxScroll);
+                if (next !== scanScrollY) { scanScrollY = next; changed(); return true; }
+            }
+            return false;
         });
 
         ctx.onTab(function (i) {
