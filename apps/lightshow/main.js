@@ -286,13 +286,13 @@ mgu.run({
         var settingsTaps = [];
 
         /* ---- drawing ---- */
+        var GEAR_X = 1528, GEAR_Y = 60, GEAR_S = 28;
+
         function drawHeader(cv, t) {
             G.panel(cv, t, 24, 44, 1552, 52, null);
-            var gearSize = 28;
-            var gearX = 44, gearY = 60;
-            cv.roundRect(gearX, gearY, gearSize, gearSize, 6, withAlpha(t.text, 0.08));
-            cv.text('⚙', gearX + gearSize / 2, gearY + 21, 18, t.dim, { align: 'center' });
-            cv.text('LIGHT SHOW', gearX + gearSize + 12, 80, 24, t.text, { font: 'bold', spacing: 2 });
+            cv.text('LIGHT SHOW', 48, 80, 24, t.text, { font: 'bold', spacing: 2 });
+            cv.roundRect(GEAR_X, GEAR_Y, GEAR_S, GEAR_S, 6, withAlpha(t.text, 0.08));
+            cv.text('⚙', GEAR_X + GEAR_S / 2, GEAR_Y + 21, 18, t.dim, { align: 'center' });
         }
 
         function drawSettingsPage(cv, t) {
@@ -578,8 +578,7 @@ mgu.run({
 
         /* ---- tap handling ---- */
         ctx.onTap(function (x, y) {
-            /* gear icon: top-left 44,60 size 28x28 */
-            if (x >= 44 && x < 72 && y >= 60 && y < 88) {
+            if (x >= GEAR_X && x < GEAR_X + GEAR_S && y >= GEAR_Y && y < GEAR_Y + GEAR_S) {
                 showSettings = !showSettings; changed(); return;
             }
             if (showSettings) {
