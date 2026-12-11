@@ -1,17 +1,16 @@
 'use strict';
 /**
- * LightShow - BMW light show sequencer + DRL brightness control.
+ * LightShow — BMW light show sequencer + DRL brightness control.
  *
- * Pages (header tabs):
- *   Strobe    pattern picker, play/stop, speed control, live light visualisation
+ * Pages:
+ *   Strobe    pattern picker, play/stop, speed, live viz
  *   DRL       DRL brightness coding (FLM left + right)
  */
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
-const { fitText } = require('./kit/text-layout');
 const C = require('./coding');
-const { CoderLink, TARGETS } = require('./link');
+const { CoderLink } = require('./link');
 const S = require('./strobe');
 
 const W = 1600, H = 520;
@@ -27,7 +26,7 @@ mgu.run({
             if (!linkInited) {
                 linkInited = true;
                 await diagLink.init();
-                log.info('TASU init done: ready=' + diagLink.ready + ' available=' + diagLink.available + ' failed=' + diagLink.failed);
+                log.info('TASU init: ready=' + diagLink.ready + ' available=' + diagLink.available + ' failed=' + diagLink.failed);
             }
             return diagLink.ready;
         }
@@ -36,18 +35,18 @@ mgu.run({
 
         /* ---------- state ---------- */
         var page = 0, version = 0;
-        var blocks = {};           // 'ecu:did' -> byte[]
-        var phase = 'idle';        // idle | reading | ready | error
-        var bdcOk = false;         // BDC reachable (strobe can work)
-        var flmOk = false;         // FLM reachable (DRL coding works)
+        var blocks = {};
+        var phase = 'idle';
+        var bdcOk = false;
+        var flmOk = false;
+        var bdcVariant = null;
         var statusMsg = '';
         var statusAt = 0;
         var writing = false;
         var lastRead = 0;
 
-        // strobe state
         var selectedPattern = 0;
-        var strobeSpeed = 1.0;     // 1.0 = normal, <1 = faster, >1 = slower
+        var strobeSpeed = 1.0;
         var diagLine = 'tap PLAY to test BDC';
         var sequencer = new S.Sequencer(link(), log);
         var activeOnIds = [];
@@ -58,6 +57,9 @@ mgu.run({
 
         const changed = function () { version++; if (loop) loop.kick(); };
         const status = function (msg) { statusMsg = msg; statusAt = Date.now(); changed(); };
+        var hex = function(r) {
+            return r ? Array.from(r).map(function(b) { return b.toString(16).toUpperCase().padStart(2, '0'); }).join(' ') : 'null';
+        };
 
         /* ---------- probe + read ---------- */
         async function probeAndRead() {
@@ -74,16 +76,22 @@ mgu.run({
                 return;
             }
 
-            // probe BDC
             if (!bdcOk) {
                 try {
                     var bdcId = await L.identify(0x40);
                     bdcOk = !!bdcId;
-                    if (bdcOk) log.info('BDC reached: ' + bdcId);
+                    if (bdcOk) {
+                        log.info('BDC reached: ' + bdcId);
+                        bdcVariant = S.BDC_VARIANTS[bdcId] || null;
+                        if (bdcVariant) {
+                            log.info('BDC variant: ' + bdcVariant.name + ' ioDid=' + bdcVariant.ioDid);
+                        } else {
+                            log.info('BDC variant unknown: ' + bdcId + ', defaulting to 4501');
+                        }
+                    }
                 } catch (e) {}
             }
 
-            // probe + read FLM
             var ecus = [C.ECU.FLM_L, C.ECU.FLM_R];
             var ok = 0;
             for (var i = 0; i < ecus.length; i++) {
@@ -151,8 +159,6 @@ mgu.run({
         }
 
         /* ---------- strobe controls ---------- */
-        var hex = function(r) { return r ? Array.from(r).map(function(b){return b.toString(16).toUpperCase().padStart(2,'0')}).join(' ') : 'null'; };
-
         async function startStrobe() {
             try {
                 var pat = S.PATTERNS[selectedPattern];
@@ -162,43 +168,53 @@ mgu.run({
                 var L = link();
                 if (!linked) { diagLine = 'TASU not ready'; changed(); return; }
 
-                // read a known DID first to verify BDC comms
-                diagLine = '22 F150...'; changed();
-                var id = await L.ask(0x40, 0x22, [0xF1, 0x50]);
-                diagLine = '22: ' + hex(id); changed();
-                if (!id) { diagLine = 'BDC no reply to 22'; changed(); return; }
+                diagLine = 'F150...'; changed();
+                var id = await L.identify(0x40);
+                diagLine = 'BDC: ' + (id || 'no reply'); changed();
+                if (!id) { diagLine = 'BDC no reply'; changed(); return; }
+
+                var variant = S.BDC_VARIANTS[id];
+                var ioDid = variant ? variant.ioDid : '4501';
+                var varName = variant ? variant.name : 'unknown';
+                diagLine = varName + ' IO=' + ioDid; changed();
 
                 diagLine = '10 03...'; changed();
                 var sess = await L.ask(0x40, 0x10, [0x03]);
-                diagLine = '10: ' + hex(sess); changed();
-                if (!sess || sess[0] === 0x7F) { diagLine = '10 fail: ' + hex(sess); changed(); return; }
+                if (!sess || sess[0] === 0x7F) {
+                    diagLine = '10 fail: ' + hex(sess); changed();
+                    return;
+                }
+                diagLine = '10 OK'; changed();
 
-                diagLine = '2F 6101 03 01...'; changed();
-                var test = await L.ask(0x40, 0x2F, [0x61, 0x01, 0x03, 0x01]);
+                var d1 = parseInt(ioDid.slice(0, 2), 16);
+                var d2 = parseInt(ioDid.slice(2, 4), 16);
+
+                diagLine = '2F ' + ioDid + ' 03 07 01...'; changed();
+                var test = await L.ask(0x40, 0x2F, [d1, d2, 0x03, 0x07, 0x01]);
                 diagLine = '2F: ' + hex(test); changed();
 
                 if (!test) {
-                    diagLine = '2F: no reply (TASU may not route 0x2F)';
+                    diagLine = '2F no reply';
                     changed();
                     await L.ask(0x40, 0x10, [0x01]).catch(function(){});
                     return;
                 }
                 if (test[0] === 0x7F) {
-                    var nrcNames = {0x12:'subFunction',0x13:'msgLen',0x14:'respLen',0x22:'conditions',0x31:'outOfRange',0x33:'secAccess',0x72:'gpf'};
-                    var n = test[2]; var nm = nrcNames[n] || '';
-                    diagLine = '2F NRC ' + n.toString(16) + (nm ? ' (' + nm + ')' : '') + ' ' + hex(test);
+                    var nrc = {0x12:'subFunction',0x13:'msgLen',0x14:'respLen',0x22:'conditions',0x31:'outOfRange',0x33:'secAccess',0x72:'gpf'};
+                    var n = test[2]; var nm = nrc[n] || '';
+                    diagLine = 'NRC ' + n.toString(16) + (nm ? ' ' + nm : '');
                     changed();
                     await L.ask(0x40, 0x10, [0x01]).catch(function(){});
                     return;
                 }
 
-                // IOControl accepted — hold DRL L on 2s so user sees it
-                diagLine = '2F OK! DRL L on 2s...'; changed();
-                await new Promise(function(r){ setTimeout(r, 2000); });
-                await L.ask(0x40, 0x2F, [0x61, 0x01, 0x00]);
+                diagLine = 'FL_L on 1s...'; changed();
+                await new Promise(function(r) { setTimeout(r, 1000); });
+                await L.ask(0x40, 0x2F, [d1, d2, 0x03, 0x07, 0x00]);
 
-                diagLine = 'sequencer go'; changed();
+                diagLine = pat.name; changed();
                 sequencer.link = L;
+                sequencer.ioDid = ioDid;
                 await sequencer.start(pat, strobeSpeed);
                 diagLine = 'running'; changed();
             } catch (e) {
@@ -211,6 +227,7 @@ mgu.run({
             await sequencer.stop();
             activeOnIds = [];
             try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
+            diagLine = 'stopped';
             changed();
         }
 
@@ -234,8 +251,6 @@ mgu.run({
             }
             cv.text(conn, 1552, 80, 15, connColor, { align: 'right', font: 'bold', spacing: 1 });
         }
-
-        // ---- Strobe page ----
 
         var patternTapTargets = [];
         var controlTapTargets = [];
@@ -277,8 +292,8 @@ mgu.run({
                 { label: '2x', value: 0.5 },
                 { label: '1.5x', value: 0.67 },
                 { label: '1x', value: 1.0 },
-                { label: '0.75x', value: 1.33 },
-                { label: '0.5x', value: 2.0 },
+                { label: '0.75x', value: 0.75 },
+                { label: '0.5x', value: 0.5 },
             ];
             for (var si = 0; si < speeds.length; si++) {
                 var sx = cx + si * 76;
@@ -295,7 +310,6 @@ mgu.run({
             cv.text('LIVE', cx, cy + 14, 13, t.dim, { font: 'bold', spacing: 1 });
             drawLightViz(cv, t, cx, cy + 24);
 
-            // persistent diagnostic line — below header, above patterns
             if (diagLine) {
                 cv.roundRect(cx, 100, 500, 24, 4, 'rgba(255,153,0,0.15)');
                 cv.text(diagLine, cx + 250, 118, 14, '#FF9900', { align: 'center', font: 'bold' });
@@ -303,54 +317,40 @@ mgu.run({
         }
 
         function drawLightViz(cv, t, ox, oy) {
-            // draw a simplified car outline with light indicators
             var carW = 440, carH = 180;
             cv.roundRect(ox, oy, carW, carH, 12, withAlpha(t.text, 0.04));
-            cv.roundRect(ox + 1, oy + 1, carW - 2, carH - 2, 12, 'transparent');
-
             cv.text('G01', ox + carW / 2, oy + carH / 2 + 5, 18, withAlpha(t.dim, 0.3), { align: 'center', font: 'bold' });
 
             var onSet = {};
             for (var a = 0; a < activeOnIds.length; a++) onSet[activeOnIds[a]] = true;
 
             var lights = [
-                // front row
-                { id: 'high_l',  x: 30,  y: 20,  w: 36, h: 14 },
-                { id: 'low_l',   x: 30,  y: 38,  w: 36, h: 14 },
-                { id: 'drl_l',   x: 30,  y: 56,  w: 36, h: 10 },
-                { id: 'fog_l',   x: 30,  y: 70,  w: 36, h: 10 },
-                { id: 'turn_l',  x: 72,  y: 20,  w: 24, h: 10 },
-                { id: 'high_r',  x: carW - 66, y: 20,  w: 36, h: 14 },
-                { id: 'low_r',   x: carW - 66, y: 38,  w: 36, h: 14 },
-                { id: 'drl_r',   x: carW - 66, y: 56,  w: 36, h: 10 },
-                { id: 'fog_r',   x: carW - 66, y: 70,  w: 36, h: 10 },
-                { id: 'turn_r',  x: carW - 96, y: 20,  w: 24, h: 10 },
-                // rear row
-                { id: 'tail_l',  x: 30,  y: carH - 42, w: 36, h: 14 },
-                { id: 'tail_r',  x: carW - 66, y: carH - 42, w: 36, h: 14 },
-                { id: 'plate',   x: carW / 2 - 30, y: carH - 32, w: 60, h: 10 },
-                { id: 'rear_fog', x: carW / 2 - 20, y: carH - 18, w: 40, h: 10 },
+                { id: 'FL_L', label: 'HIGH L', x: 20, y: 20, w: 60, h: 30 },
+                { id: 'FL_R', label: 'HIGH R', x: carW - 80, y: 20, w: 60, h: 30 },
             ];
 
             for (var li = 0; li < lights.length; li++) {
                 var l = lights[li];
                 var isOn = !!onSet[l.id];
                 var color = isOn ? '#FFD700' : withAlpha(t.dim, 0.15);
-                if (isOn && (l.id.indexOf('tail') >= 0 || l.id === 'rear_fog')) color = '#FF3333';
-                if (isOn && l.id.indexOf('turn') >= 0) color = '#FFA500';
-                cv.roundRect(ox + l.x, oy + l.y, l.w, l.h, 3, color);
+                cv.roundRect(ox + l.x, oy + l.y, l.w, l.h, 6, color);
+                if (isOn) {
+                    cv.roundRect(ox + l.x - 4, oy + l.y - 4, l.w + 8, l.h + 8, 10, withAlpha('#FFD700', 0.2));
+                }
+                cv.text(l.label, ox + l.x + l.w / 2, oy + l.y + l.h + 14, 11, isOn ? '#FFD700' : withAlpha(t.dim, 0.4), { align: 'center', font: 'bold' });
             }
 
-            // light labels (tiny, below the viz)
             if (!sequencer.running) {
                 cv.text('Tap a pattern and press PLAY', ox + carW / 2, oy + carH + 18, 12, withAlpha(t.dim, 0.5), { align: 'center' });
             } else {
                 var pat = sequencer.pattern;
                 cv.text(pat ? pat.name : '', ox + carW / 2, oy + carH + 18, 13, t.accent2 || t.accent, { align: 'center', font: 'bold' });
             }
-        }
 
-        // ---- DRL page ----
+            if (bdcVariant) {
+                cv.text(bdcVariant.name + ' · IO ' + bdcVariant.ioDid, ox + carW / 2, oy + carH - 10, 10, withAlpha(t.dim, 0.3), { align: 'center' });
+            }
+        }
 
         var drlTapTargets = [];
 
@@ -377,11 +377,9 @@ mgu.run({
             var raw = block ? C.readBits(block, opt) : null;
             var curLabel = raw !== null ? C.label(opt, raw) : '--';
 
-            // large readout
             cv.text(curLabel, cx, baseY + 100, 44, accent, { align: 'center', font: 'bold' });
             cv.fillRect(cx - 50, baseY + 114, 100, 2, withAlpha(accent, 0.25));
 
-            // brightness bar
             var barTrackW = 540, barH = 10;
             var barX = cx - barTrackW / 2;
             var barY = baseY + 140;
@@ -390,7 +388,6 @@ mgu.run({
             cv.roundRect(barX, barY, barTrackW, barH, 5, withAlpha(t.dim, 0.1));
             if (barW > 0) cv.roundRect(barX, barY, barW, barH, 5, withAlpha(accent, 0.5));
 
-            // quick-select pills
             var choices = opt.choices;
             var pillW = 100, pillH = 40, pillGap = 14;
             var totalW = choices.length * pillW + (choices.length - 1) * pillGap;
@@ -439,10 +436,8 @@ mgu.run({
             await ui.image('MAIN_GFX', cv);
         }
 
-        // tap handling
         ctx.onTap(function (x, y) {
             if (page === 0) {
-                // pattern selection
                 for (var i = 0; i < patternTapTargets.length; i++) {
                     var pt = patternTapTargets[i];
                     if (y >= pt.y && y < pt.y + pt.h && x >= 40 && x < 540) {
@@ -451,7 +446,6 @@ mgu.run({
                         return;
                     }
                 }
-                // controls
                 for (var j = 0; j < controlTapTargets.length; j++) {
                     var ct = controlTapTargets[j];
                     if (x >= ct.x && x < ct.x + ct.w && y >= ct.y && y < ct.y + ct.h) {
@@ -483,6 +477,7 @@ mgu.run({
             phase = 'idle';
             bdcOk = false;
             flmOk = false;
+            bdcVariant = null;
             blocks = {};
             linkInited = false;
             diagLink.wake();
