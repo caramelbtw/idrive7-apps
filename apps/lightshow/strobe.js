@@ -278,4 +278,5 @@ module.exports = {
     Sequencer: Sequencer,
     probeElements: probeElements,
     resolveOn: resolveOn,
+    getSteps: getSteps,
 };

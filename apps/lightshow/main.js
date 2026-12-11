@@ -12,8 +12,11 @@ var withAlpha = require('./kit/canvas').withAlpha;
 var S = require('./strobe');
 var CoderLink = require('./link').CoderLink;
 
+var fs = require('fs');
+var path = require('path');
+
 var W = 1600, H = 520;
-var TABS = ['Patterns', 'Manual'];
+var TABS = ['Patterns', 'Manual', 'Custom'];
 
 mgu.run({
     async start(ctx) {
@@ -48,10 +51,31 @@ mgu.run({
         var sequencer = new S.Sequencer(link(), log);
         var activeElems = [];
         var manualSession = false;
+        var previewing = false;
+        var previewTimer = null;
+        var previewStep = 0;
         sequencer.onStep = function (step, onElems) {
             activeElems = onElems || [];
             changed();
         };
+
+        /* ---- custom configs ---- */
+        var CONFIGS_FILE = path.join(ctx.dataDir, 'custom_configs.json');
+        var customConfigs = [];
+        var selectedConfig = -1;
+
+        function loadConfigs() {
+            try {
+                var raw = fs.readFileSync(CONFIGS_FILE, 'utf8');
+                customConfigs = JSON.parse(raw);
+                if (!Array.isArray(customConfigs)) customConfigs = [];
+            } catch (e) { customConfigs = []; }
+        }
+        function saveConfigs() {
+            try { fs.writeFileSync(CONFIGS_FILE, JSON.stringify(customConfigs, null, 2)); }
+            catch (e) { log.warn('save configs: ' + e); }
+        }
+        loadConfigs();
 
         function changed() { version++; if (loop) loop.kick(); }
         var hex = function (r) {
@@ -161,6 +185,40 @@ mgu.run({
             diagLine = 'stopped'; changed();
         }
 
+        /* ---- pattern preview (UI only, no BDC commands) ---- */
+        function startPreview() {
+            stopPreview();
+            var pat = S.PATTERNS[selectedPattern];
+            if (!pat || discovered.length === 0) return;
+            previewing = true;
+            previewStep = 0;
+            var steps = S.getSteps(pat, discovered);
+            function tick() {
+                if (!previewing) return;
+                var s;
+                if (!steps) {
+                    var on = [];
+                    for (var i = 0; i < discovered.length; i++) {
+                        if (Math.random() > 0.5) on.push(discovered[i].elem);
+                    }
+                    s = { on: on };
+                } else {
+                    s = steps[previewStep % steps.length];
+                }
+                activeElems = S.resolveOn(s.on, discovered);
+                previewStep++;
+                changed();
+                previewTimer = setTimeout(tick, Math.round((pat.speed || 150) * strobeSpeed));
+            }
+            tick();
+        }
+        function stopPreview() {
+            previewing = false;
+            if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+            activeElems = [];
+            changed();
+        }
+
         /* ---- manual mode ---- */
         async function manualToggle(elem) {
             try {
@@ -195,6 +253,32 @@ mgu.run({
             manualSession = false;
             activeElems = [];
             diagLine = 'restored'; changed();
+        }
+
+        /* ---- activate custom config ---- */
+        async function activateConfig(cfg) {
+            try {
+                if (!manualSession) {
+                    var sess = await link().ask(0x40, 0x10, [0x03]);
+                    if (!sess || sess[0] === 0x7F) {
+                        diagLine = 'session refused'; changed(); return;
+                    }
+                    manualSession = true;
+                    sequencer.link = link();
+                    sequencer.ioDid = ioDid;
+                    sequencer.discovered = discovered;
+                    sequencer._startTP();
+                }
+                for (var i = 0; i < cfg.elems.length; i++) {
+                    if (!sequencer.isOn(cfg.elems[i])) {
+                        await sequencer.manualOn(cfg.elems[i]);
+                    }
+                }
+                activeElems = discovered.filter(function (d) { return sequencer.isOn(d.elem); }).map(function (d) { return d.elem; });
+                diagLine = cfg.name + ' active'; changed();
+            } catch (e) {
+                diagLine = 'ERR: ' + String(e).slice(0, 40); changed();
+            }
         }
 
         /* ---- drawing ---- */
@@ -242,11 +326,18 @@ mgu.run({
             }
 
             var cx = 560;
-            var btnW = 180, btnH = 42;
-            var btnColor = sequencer.running ? t.crit : accent;
-            cv.roundRect(cx, 142, btnW, btnH, 8, btnColor);
-            cv.text(sequencer.running ? 'STOP' : 'PLAY', cx + btnW / 2, 170, 20, '#FFFFFF', { align: 'center', font: 'bold' });
-            ctrlTaps.push({ id: 'play_stop', x: cx, y: 142, w: btnW, h: btnH });
+            var halfW = 86, btnH = 42, btnGap = 8;
+
+            var prevColor = previewing ? t.warn : withAlpha(t.text, 0.15);
+            cv.roundRect(cx, 142, halfW, btnH, 8, prevColor);
+            cv.text(previewing ? 'STOP' : 'PREVIEW', cx + halfW / 2, 170, 14, previewing ? '#000' : t.text, { align: 'center', font: 'bold' });
+            ctrlTaps.push({ id: 'preview', x: cx, y: 142, w: halfW, h: btnH });
+
+            var playX = cx + halfW + btnGap;
+            var playColor = sequencer.running ? t.crit : accent;
+            cv.roundRect(playX, 142, halfW, btnH, 8, playColor);
+            cv.text(sequencer.running ? 'STOP' : 'PLAY', playX + halfW / 2, 170, 14, '#FFFFFF', { align: 'center', font: 'bold' });
+            ctrlTaps.push({ id: 'play_stop', x: playX, y: 142, w: halfW, h: btnH });
 
             cv.text('SPEED', cx, 206, 11, t.dim, { font: 'bold', spacing: 1 });
             var speeds = [
@@ -265,10 +356,77 @@ mgu.run({
                 ctrlTaps.push({ id: 'speed_' + si, x: sx, y: sy, w: 60, h: 26, speedValue: speeds[si].value });
             }
 
-            drawLightGrid(cv, t, cx, 262, false);
+            drawLightGrid(cv, t, cx, 262);
 
             if (guardsOff()) {
-                cv.text('GUARDS OFF', cx + 180 + 20, 150, 11, withAlpha(t.crit, 0.6), { font: 'bold' });
+                cv.text('GUARDS OFF', playX + halfW + 12, 150, 11, withAlpha(t.crit, 0.6), { font: 'bold' });
+            }
+        }
+
+        /* -- custom page -- */
+        var customTaps = [];
+
+        function drawCustomPage(cv, t) {
+            customTaps = [];
+            var accent = t.accent2 || t.accent;
+            cv.text('SAVED CONFIGS', 48, 128, 13, t.dim, { font: 'bold', spacing: 1 });
+
+            if (discovered.length === 0) {
+                cv.text('No outputs discovered', 800, 240, 20, t.crit, { align: 'center', font: 'bold' });
+                cv.text(probed ? 'Probe found no elements' : 'Waiting for probe...', 800, 268, 13, t.dim, { align: 'center' });
+                return;
+            }
+
+            /* save current manual state as new config */
+            var saveX = 48, saveY = 142, saveW = 160, saveH = 34;
+            var hasManual = manualSession && activeElems.length > 0;
+            cv.roundRect(saveX, saveY, saveW, saveH, 7, hasManual ? accent : withAlpha(t.text, 0.06));
+            cv.text('SAVE CURRENT', saveX + saveW / 2, saveY + 22, 13, hasManual ? '#FFF' : t.dim, { align: 'center', font: 'bold' });
+            customTaps.push({ id: 'save', x: saveX, y: saveY, w: saveW, h: saveH });
+
+            if (customConfigs.length === 0) {
+                cv.text('No saved configs', 800, 280, 16, t.dim, { align: 'center' });
+                cv.text('Toggle lights on Manual tab, then come here to save', 800, 306, 12, withAlpha(t.dim, 0.6), { align: 'center' });
+                return;
+            }
+
+            /* list configs */
+            var cols = Math.min(customConfigs.length, 4);
+            var cellW = 220, cellH = 70, gap = 10;
+            var totalW = Math.min(cols, customConfigs.length) * cellW + (Math.min(cols, customConfigs.length) - 1) * gap;
+            var startX = 800 - totalW / 2;
+
+            for (var i = 0; i < customConfigs.length; i++) {
+                var cfg = customConfigs[i];
+                var col = i % cols;
+                var row = Math.floor(i / cols);
+                var x = startX + col * (cellW + gap);
+                var y = 194 + row * (cellH + gap);
+                var isSel = i === selectedConfig;
+
+                cv.roundRect(x, y, cellW, cellH, 8, isSel ? withAlpha(accent, 0.2) : withAlpha(t.text, 0.05));
+                if (isSel) cv.fillRect(x, y, 3, cellH, accent);
+                cv.text(cfg.name, x + 12, y + 22, 15, isSel ? accent : t.text, { font: 'bold' });
+                var elemNames = cfg.elems.map(function (e) { return S.ELEM_NAMES[e] || ('0x' + e.toString(16)); }).join(', ');
+                cv.text(elemNames, x + 12, y + 40, 10, t.dim);
+                cv.text(cfg.elems.length + ' lights', x + 12, y + 56, 10, withAlpha(t.dim, 0.5));
+                customTaps.push({ id: 'cfg_' + i, idx: i, x: x, y: y, w: cellW, h: cellH });
+
+                /* delete button */
+                var delX = x + cellW - 30, delY = y + 4, delS = 22;
+                cv.roundRect(delX, delY, delS, delS, 4, withAlpha(t.crit, 0.15));
+                cv.text('X', delX + delS / 2, delY + 16, 12, t.crit, { align: 'center', font: 'bold' });
+                customTaps.push({ id: 'del_' + i, idx: i, x: delX, y: delY, w: delS, h: delS });
+            }
+
+            /* play selected config */
+            if (selectedConfig >= 0 && selectedConfig < customConfigs.length) {
+                var pbY = 194 + (Math.floor((customConfigs.length - 1) / cols) + 1) * (cellH + gap) + 4;
+                var pbW = 140, pbH = 36, pbX = 800 - pbW / 2;
+                var isPlaying = sequencer.running;
+                cv.roundRect(pbX, pbY, pbW, pbH, 8, isPlaying ? t.crit : accent);
+                cv.text(isPlaying ? 'STOP' : 'ACTIVATE', pbX + pbW / 2, pbY + 24, 15, '#FFF', { align: 'center', font: 'bold' });
+                customTaps.push({ id: 'custom_play', x: pbX, y: pbY, w: pbW, h: pbH });
             }
         }
 
@@ -323,13 +481,14 @@ mgu.run({
             }
         }
 
-        function drawLightGrid(cv, t, ox, oy, interactive) {
+        function drawLightGrid(cv, t, ox, oy) {
             if (discovered.length === 0) {
                 cv.text(probed ? 'No outputs found' : 'Probing...', ox + 170, oy + 40, 13, t.dim, { align: 'center' });
                 return;
             }
             var cols = Math.min(discovered.length, 4);
             var cw = 76, ch = 32, gap = 6;
+            var glow = t.accent2 || t.accent;
 
             var onSet = {};
             for (var a = 0; a < activeElems.length; a++) onSet[activeElems[a]] = true;
@@ -341,9 +500,9 @@ mgu.run({
                 var x = ox + col * (cw + gap);
                 var y = oy + row * (ch + gap);
                 var isOn = !!onSet[d.elem];
-                var color = isOn ? '#FFD700' : withAlpha(t.dim, 0.12);
+                var color = isOn ? glow : withAlpha(t.dim, 0.12);
                 cv.roundRect(x, y, cw, ch, 5, color);
-                if (isOn) cv.roundRect(x - 2, y - 2, cw + 4, ch + 4, 7, withAlpha('#FFD700', 0.15));
+                if (isOn) cv.roundRect(x - 2, y - 2, cw + 4, ch + 4, 7, withAlpha(glow, 0.15));
                 cv.text(d.name, x + cw / 2, y + 15, 10, isOn ? '#000' : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold' });
                 cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cw / 2, y + 27, 8, isOn ? withAlpha('#000', 0.5) : withAlpha(t.dim, 0.3), { align: 'center' });
             }
@@ -356,9 +515,11 @@ mgu.run({
             var t = ctx.theme(), cv = ctx.canvas(W, H).clear(t.bg);
             drawHeader(cv, t);
             if (page === 0) drawPatternsPage(cv, t);
-            else drawManualPage(cv, t);
+            else if (page === 1) drawManualPage(cv, t);
+            else drawCustomPage(cv, t);
             var badges = [];
             if (sequencer.running) badges.push({ text: 'PLAYING', color: 'accent2' });
+            if (previewing) badges.push({ text: 'PREVIEW', color: 'warn' });
             if (manualSession) badges.push({ text: 'MANUAL', color: 'accent2' });
             G.frame(cv, t, TABS, page, badges);
             await ui.image('MAIN_GFX', cv);
@@ -370,15 +531,19 @@ mgu.run({
                 for (var i = 0; i < patTaps.length; i++) {
                     var pt = patTaps[i];
                     if (y >= pt.y && y < pt.y + pt.h && x >= 40 && x < 500) {
+                        if (previewing) stopPreview();
                         selectedPattern = pt.index; changed(); return;
                     }
                 }
                 for (var j = 0; j < ctrlTaps.length; j++) {
                     var ct = ctrlTaps[j];
                     if (x >= ct.x && x < ct.x + ct.w && y >= ct.y && y < ct.y + ct.h) {
-                        if (ct.id === 'play_stop') {
+                        if (ct.id === 'preview') {
+                            if (previewing) stopPreview();
+                            else { if (sequencer.running) stopStrobe(); startPreview(); }
+                        } else if (ct.id === 'play_stop') {
                             if (sequencer.running) stopStrobe();
-                            else { diagLine = 'PLAY...'; changed(); startStrobe(); }
+                            else { if (previewing) stopPreview(); diagLine = 'PLAY...'; changed(); startStrobe(); }
                         } else if (ct.speedValue !== undefined) {
                             strobeSpeed = ct.speedValue;
                             if (sequencer.running) sequencer.speedScale = strobeSpeed;
@@ -399,10 +564,40 @@ mgu.run({
                         return;
                     }
                 }
+            } else if (page === 2) {
+                for (var c = 0; c < customTaps.length; c++) {
+                    var ct2 = customTaps[c];
+                    if (x >= ct2.x && x < ct2.x + ct2.w && y >= ct2.y && y < ct2.y + ct2.h) {
+                        if (ct2.id === 'save') {
+                            if (activeElems.length > 0) {
+                                var name = 'Config ' + (customConfigs.length + 1);
+                                customConfigs.push({ name: name, elems: activeElems.slice() });
+                                saveConfigs();
+                                diagLine = 'saved: ' + name; changed();
+                            }
+                        } else if (ct2.id.indexOf('del_') === 0) {
+                            customConfigs.splice(ct2.idx, 1);
+                            saveConfigs();
+                            if (selectedConfig >= customConfigs.length) selectedConfig = customConfigs.length - 1;
+                            changed();
+                        } else if (ct2.id.indexOf('cfg_') === 0) {
+                            selectedConfig = ct2.idx; changed();
+                        } else if (ct2.id === 'custom_play') {
+                            if (sequencer.running) {
+                                stopStrobe();
+                            } else {
+                                var cfg = customConfigs[selectedConfig];
+                                if (cfg) activateConfig(cfg);
+                            }
+                        }
+                        return;
+                    }
+                }
             }
         });
 
         ui.onClick('BTN_REFRESH', function () {
+            if (previewing) stopPreview();
             if (sequencer.running) stopStrobe();
             if (manualSession) manualRestoreAll();
             phase = 'idle'; bdcOk = false; bdcVariant = null; discovered = [];
@@ -411,11 +606,13 @@ mgu.run({
             poll(); changed();
         });
         ui.onClick('BTN_STOP', function () {
+            if (previewing) stopPreview();
             if (sequencer.running) stopStrobe();
             if (manualSession) manualRestoreAll();
         });
         ctx.onTab(function (i) {
             if (i !== page) {
+                if (previewing) stopPreview();
                 if (sequencer.running) stopStrobe();
                 if (manualSession) manualRestoreAll();
                 page = i; changed();
@@ -423,6 +620,7 @@ mgu.run({
         });
         ctx.onLayout(changed);
         settings.onChange(function () {
+            if (previewing) stopPreview();
             if (sequencer.running) stopStrobe();
             if (manualSession) manualRestoreAll();
             changed();
