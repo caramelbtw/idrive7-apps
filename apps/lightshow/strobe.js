@@ -25,7 +25,15 @@ var ELEM_NAMES = {
     0x0D: 'Tail L',   0x0E: 'Tail R',
     0x0F: 'Brake',    0x10: 'Reverse',
     0x11: 'Rear Fog', 0x12: 'Plate',
+    0x13: 'Side Mkr L',  0x14: 'Side Mkr R',
+    0x15: 'Welcome L',   0x16: 'Welcome R',
+    0x17: 'Handle FL',   0x18: 'Handle FR',
+    0x19: 'Handle RL',   0x1A: 'Handle RR',
+    0x1B: 'Puddle L',    0x1C: 'Puddle R',
+    0x1D: 'Ground L',    0x1E: 'Ground R',
 };
+
+var PROBE_MAX = 0x40;
 
 var ALL = -1;
 
@@ -95,7 +103,7 @@ function probeElements(link, ioDid, log, onProgress) {
     var i = 0;
 
     function next() {
-        if (i > 24) {
+        if (i > PROBE_MAX) {
             return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x00]).catch(function () {}).then(function () {
                 return found;
             });
@@ -103,7 +111,7 @@ function probeElements(link, ioDid, log, onProgress) {
         var elem = i;
         i++;
         if (elem === 0) return next();
-        if (onProgress) onProgress(elem, 24);
+        if (onProgress) onProgress(elem, PROBE_MAX);
         return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x03, elem, 0x01]).then(function (r) {
             if (r && r[0] === 0x6F) {
                 var name = ELEM_NAMES[elem] || ('Out 0x' + elem.toString(16).toUpperCase());
@@ -273,6 +281,7 @@ module.exports = {
     ECU_BDC: ECU_BDC,
     BDC_VARIANTS: BDC_VARIANTS,
     ELEM_NAMES: ELEM_NAMES,
+    PROBE_MAX: PROBE_MAX,
     PATTERNS: PATTERNS,
     ALL: ALL,
     Sequencer: Sequencer,
