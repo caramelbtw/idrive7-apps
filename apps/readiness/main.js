@@ -501,7 +501,7 @@ mgu.run({
             else if (page === 1) drawFaults(cv, t);
             else if (page === 2) drawPlan(cv, t, v);
             const reading = S.phase === 'connecting' || busy;
-            G.frame(cv, t, TABS, page, [ui.id8 && { text: 'iD8' }, S.demo && { text: 'DEMO' }, reading && { text: 'READING', color: 'accent2' }]);
+            G.frame(cv, t, TABS, page, [S.demo && { text: 'DEMO' }, reading && { text: 'READING', color: 'accent2' }]);
             await ui.image('MAIN_GFX', cv);
         }
 
