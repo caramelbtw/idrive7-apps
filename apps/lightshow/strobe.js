@@ -33,6 +33,12 @@ var ELEM_NAMES = {
     0x1D: 'Ground L',    0x1E: 'Ground R',
 };
 
+var EXTERIOR_MAX = 0x14;
+
+function isInterior(elem) {
+    return elem > EXTERIOR_MAX;
+}
+
 var PROBE_MAX = 0x40;
 
 var ALL = -1;
@@ -117,7 +123,9 @@ function probeElements(link, ioDid, log, onProgress) {
                 var name = ELEM_NAMES[elem] || ('Out 0x' + elem.toString(16).toUpperCase());
                 found.push({ elem: elem, name: name });
                 log.info('probe: elem ' + elem.toString(16) + ' = ' + name);
+                return link.ask(ECU_BDC, 0x2F, [d1, d2, 0x03, elem, 0x00]).catch(function () {});
             }
+        }).then(function () {
             return next();
         }).catch(function () {
             return next();
@@ -242,13 +250,16 @@ Sequencer.prototype._applyStep = function (s) {
     for (i = 0; i < this.discovered.length; i++) {
         (function (d) {
             var e = d.elem;
-            if (onSet[e]) {
+            if (onSet[e] && !self._controlled[e]) {
                 chain = chain.then(function () {
+                    if (!self.running) return;
                     self._controlled[e] = true;
                     return self.link.ioControl(ECU_BDC, self.ioDid, e, true);
                 });
-            } else if (self._controlled[e]) {
+            } else if (!onSet[e] && self._controlled[e]) {
                 chain = chain.then(function () {
+                    if (!self.running) return;
+                    delete self._controlled[e];
                     return self.link.ioControl(ECU_BDC, self.ioDid, e, false);
                 });
             }
@@ -284,6 +295,8 @@ module.exports = {
     PROBE_MAX: PROBE_MAX,
     PATTERNS: PATTERNS,
     ALL: ALL,
+    EXTERIOR_MAX: EXTERIOR_MAX,
+    isInterior: isInterior,
     Sequencer: Sequencer,
     probeElements: probeElements,
     resolveOn: resolveOn,

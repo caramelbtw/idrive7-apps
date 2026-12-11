@@ -136,6 +136,11 @@ mgu.run({
         }
         loadConfigs();
 
+        function patternElems() {
+            if (settings.get('include_interior') === 'yes') return discovered;
+            return discovered.filter(function (d) { return !S.isInterior(d.elem); });
+        }
+
         function changed() { version++; if (loop) loop.kick(); }
         var hex = function (r) {
             return r ? Array.from(r).map(function (b) { return b.toString(16).toUpperCase().padStart(2, '0'); }).join(' ') : 'null';
@@ -230,7 +235,7 @@ mgu.run({
 
                 sequencer.link = L;
                 sequencer.ioDid = ioDid;
-                sequencer.discovered = discovered;
+                sequencer.discovered = patternElems();
                 sequencer.maxRunMs = maxRunMs();
                 await sequencer.start(pat, strobeSpeed);
                 diagLine = pat.name; changed();
@@ -241,8 +246,13 @@ mgu.run({
         }
 
         async function stopStrobe() {
-            await sequencer.stop();
             activeElems = [];
+            sequencer.running = false;
+            sequencer._stopTP();
+            if (sequencer._timer) { clearTimeout(sequencer._timer); sequencer._timer = null; }
+            sequencer._controlled = {};
+            changed();
+            try { await link().ioRestore(S.ECU_BDC, ioDid); } catch (e) {}
             try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
             diagLine = 'stopped'; changed();
         }
@@ -251,23 +261,24 @@ mgu.run({
         function startPreview() {
             stopPreview();
             var pat = S.PATTERNS[selectedPattern];
-            if (!pat || discovered.length === 0) return;
+            var pElems = patternElems();
+            if (!pat || pElems.length === 0) return;
             previewing = true;
             previewStep = 0;
-            var steps = S.getSteps(pat, discovered);
+            var steps = S.getSteps(pat, pElems);
             function tick() {
                 if (!previewing) return;
                 var s;
                 if (!steps) {
                     var on = [];
-                    for (var i = 0; i < discovered.length; i++) {
-                        if (Math.random() > 0.5) on.push(discovered[i].elem);
+                    for (var i = 0; i < pElems.length; i++) {
+                        if (Math.random() > 0.5) on.push(pElems[i].elem);
                     }
                     s = { on: on };
                 } else {
                     s = steps[previewStep % steps.length];
                 }
-                activeElems = S.resolveOn(s.on, discovered);
+                activeElems = S.resolveOn(s.on, pElems);
                 previewStep++;
                 changed();
                 previewTimer = setTimeout(tick, Math.round((pat.speed || 150) * strobeSpeed));
@@ -309,11 +320,13 @@ mgu.run({
 
         async function manualRestoreAll() {
             if (!manualSession) return;
-            sequencer._stopTP();
-            await sequencer._restoreAll().catch(function () {});
-            try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
             manualSession = false;
             activeElems = [];
+            sequencer._stopTP();
+            sequencer._controlled = {};
+            changed();
+            try { await link().ioRestore(S.ECU_BDC, ioDid); } catch (e) {}
+            try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
             diagLine = 'restored'; changed();
         }
 
@@ -368,7 +381,7 @@ mgu.run({
             cv.text('← BACK', backX + backW / 2, backY + 20, 13, t.text, { align: 'center', font: 'bold' });
             settingsTaps.push({ id: 'back', x: backX, y: backY, w: backW, h: backH });
 
-            var lx = 48, rx = 300, y = 160, lineH = 36;
+            var lx = 48, rx = 300, y = 160, lineH = 30;
 
             cv.text('CONNECTION', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
             y += 20;
@@ -398,6 +411,13 @@ mgu.run({
             cv.text('Guards', lx + 8, y + 14, 13, t.text); cv.text(guardsLabel, rx, y + 14, 13, guardsColor, { font: 'bold' }); y += lineH;
             var maxLabel = maxRunMs() === 0 ? 'No limit' : (maxRunMs() / 1000) + 's';
             cv.text('Max run', lx + 8, y + 14, 13, t.text); cv.text(maxLabel, rx, y + 14, 13, t.dim); y += lineH;
+            var intOn = settings.get('include_interior') === 'yes';
+            cv.text('Interior', lx + 8, y + 14, 13, t.text); cv.text(intOn ? 'Included' : 'Exterior only', rx, y + 14, 13, intOn ? '#2fd27a' : t.dim, { font: 'bold' });
+            var intBtnW = 80, intBtnX = rx + 130;
+            cv.roundRect(intBtnX, y + 1, intBtnW, 24, 5, withAlpha(accent, 0.15));
+            cv.text('TOGGLE', intBtnX + intBtnW / 2, y + 17, 10, accent, { align: 'center', font: 'bold' });
+            settingsTaps.push({ id: 'toggle_interior', x: intBtnX, y: y, w: intBtnW, h: lineH });
+            y += lineH;
 
             y += 10;
             cv.text('THEME', lx, y, 11, t.dim, { font: 'bold', spacing: 1 });
@@ -457,33 +477,33 @@ mgu.run({
             cv.text('PATTERNS', 48, 128, 13, t.dim, { font: 'bold', spacing: 1 });
             for (var i = 0; i < S.PATTERNS.length; i++) {
                 var pat = S.PATTERNS[i];
-                var y = 142 + i * 40;
+                var y = 142 + i * 48;
                 var isActive = sequencer.running && sequencer.pattern && sequencer.pattern.id === pat.id;
                 var isSel = i === selectedPattern;
                 var bg = isActive ? withAlpha(accent, 0.2) : isSel ? withAlpha(t.text, 0.08) : withAlpha(t.text, 0.03);
-                cv.roundRect(40, y, 460, 36, 7, bg);
-                if (isActive) cv.fillRect(40, y, 3, 36, accent);
-                else if (isSel) cv.fillRect(40, y, 3, 36, t.dim);
-                cv.text(pat.name, 56, y + 20, 16, isActive ? accent : t.text, { font: isActive ? 'bold' : 'normal' });
-                cv.text(pat.description, 56, y + 33, 10, t.dim);
-                patTaps.push({ index: i, y: y, h: 36 });
+                cv.roundRect(40, y, 600, 44, 7, bg);
+                if (isActive) cv.fillRect(40, y, 3, 44, accent);
+                else if (isSel) cv.fillRect(40, y, 3, 44, t.dim);
+                cv.text(pat.name, 56, y + 22, 18, isActive ? accent : t.text, { font: isActive ? 'bold' : 'normal' });
+                cv.text(pat.description, 56, y + 38, 11, t.dim);
+                patTaps.push({ index: i, y: y, h: 44 });
             }
 
-            var cx = 560;
-            var halfW = 86, btnH = 42, btnGap = 8;
+            var cx = 720;
+            var halfW = 130, btnH = 50, btnGap = 10;
 
             var prevColor = previewing ? t.warn : withAlpha(t.text, 0.15);
             cv.roundRect(cx, 142, halfW, btnH, 8, prevColor);
-            cv.text(previewing ? 'STOP' : 'PREVIEW', cx + halfW / 2, 170, 14, previewing ? contrastOn(t.warn) : t.text, { align: 'center', font: 'bold' });
+            cv.text(previewing ? 'STOP' : 'PREVIEW', cx + halfW / 2, 174, 16, previewing ? contrastOn(t.warn) : t.text, { align: 'center', font: 'bold' });
             ctrlTaps.push({ id: 'preview', x: cx, y: 142, w: halfW, h: btnH });
 
             var playX = cx + halfW + btnGap;
             var playColor = sequencer.running ? t.crit : accent;
             cv.roundRect(playX, 142, halfW, btnH, 8, playColor);
-            cv.text(sequencer.running ? 'STOP' : 'PLAY', playX + halfW / 2, 170, 14, contrastOn(playColor), { align: 'center', font: 'bold' });
+            cv.text(sequencer.running ? 'STOP' : 'PLAY', playX + halfW / 2, 174, 16, contrastOn(playColor), { align: 'center', font: 'bold' });
             ctrlTaps.push({ id: 'play_stop', x: playX, y: 142, w: halfW, h: btnH });
 
-            cv.text('SPEED', cx, 206, 11, t.dim, { font: 'bold', spacing: 1 });
+            cv.text('SPEED', cx, 214, 11, t.dim, { font: 'bold', spacing: 1 });
             var speeds = [
                 { label: '2x', value: 0.5 },
                 { label: '1.5x', value: 0.67 },
@@ -492,15 +512,15 @@ mgu.run({
                 { label: '.5x', value: 2.0 },
             ];
             for (var si = 0; si < speeds.length; si++) {
-                var sx = cx + si * 68;
-                var sy = 220;
+                var sx = cx + si * 76;
+                var sy = 230;
                 var isCur = Math.abs(strobeSpeed - speeds[si].value) < 0.05;
-                cv.roundRect(sx, sy, 60, 26, 6, isCur ? accent : withAlpha(t.text, 0.08));
-                cv.text(speeds[si].label, sx + 30, sy + 18, 13, isCur ? contrastOn(accent) : t.text, { align: 'center', font: isCur ? 'bold' : 'normal' });
-                ctrlTaps.push({ id: 'speed_' + si, x: sx, y: sy, w: 60, h: 26, speedValue: speeds[si].value });
+                cv.roundRect(sx, sy, 72, 34, 6, isCur ? accent : withAlpha(t.text, 0.08));
+                cv.text(speeds[si].label, sx + 36, sy + 23, 14, isCur ? contrastOn(accent) : t.text, { align: 'center', font: isCur ? 'bold' : 'normal' });
+                ctrlTaps.push({ id: 'speed_' + si, x: sx, y: sy, w: 72, h: 34, speedValue: speeds[si].value });
             }
 
-            drawLightGrid(cv, t, cx, 262);
+            drawLightGrid(cv, t, cx, 282);
 
             if (guardsOff()) {
                 cv.text('GUARDS OFF', playX + halfW + 12, 150, 11, withAlpha(t.crit, 0.6), { font: 'bold' });
@@ -588,8 +608,8 @@ mgu.run({
                 return;
             }
 
-            var cols = Math.min(discovered.length, 6);
-            var cellW = 130, cellH = 60, gap = 10;
+            var cols = Math.min(discovered.length, 5);
+            var cellW = 160, cellH = 64, gap = 12;
             var totalW = cols * cellW + (cols - 1) * gap;
             var startX = 800 - totalW / 2;
 
@@ -627,19 +647,20 @@ mgu.run({
         }
 
         function drawLightGrid(cv, t, ox, oy) {
-            if (discovered.length === 0) {
+            var pElems = patternElems();
+            if (pElems.length === 0) {
                 cv.text(probed ? 'No outputs found' : 'Probing...', ox + 170, oy + 40, 13, t.dim, { align: 'center' });
                 return;
             }
-            var cols = Math.min(discovered.length, 4);
-            var cw = 76, ch = 32, gap = 6;
+            var cols = Math.min(pElems.length, 5);
+            var cw = 90, ch = 34, gap = 6;
             var glow = t.accent2 || t.accent;
 
             var onSet = {};
             for (var a = 0; a < activeElems.length; a++) onSet[activeElems[a]] = true;
 
-            for (var i = 0; i < discovered.length; i++) {
-                var d = discovered[i];
+            for (var i = 0; i < pElems.length; i++) {
+                var d = pElems[i];
                 var col = i % cols;
                 var row = Math.floor(i / cols);
                 var x = ox + col * (cw + gap);
@@ -649,8 +670,8 @@ mgu.run({
                 cv.roundRect(x, y, cw, ch, 5, color);
                 if (isOn) cv.roundRect(x - 2, y - 2, cw + 4, ch + 4, 7, withAlpha(glow, 0.15));
                 var glowTxt = contrastOn(glow);
-                cv.text(d.name, x + cw / 2, y + 15, 10, isOn ? glowTxt : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold' });
-                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cw / 2, y + 27, 8, isOn ? withAlpha(glowTxt, 0.5) : withAlpha(t.dim, 0.3), { align: 'center' });
+                cv.text(d.name, x + cw / 2, y + 16, 10, isOn ? glowTxt : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold' });
+                cv.text('0x' + d.elem.toString(16).toUpperCase(), x + cw / 2, y + 28, 8, isOn ? withAlpha(glowTxt, 0.5) : withAlpha(t.dim, 0.3), { align: 'center' });
             }
         }
 
@@ -687,6 +708,8 @@ mgu.run({
                         if (st.id === 'back') { showSettings = false; changed(); }
                         else if (st.id.indexOf('theme_') === 0) {
                             settings.set('theme', st.id.slice(6)); changed();
+                        } else if (st.id === 'toggle_interior') {
+                            settings.set('include_interior', settings.get('include_interior') === 'yes' ? 'no' : 'yes'); changed();
                         } else if (st.id.indexOf('rename_') === 0) {
                             var re = st.elem;
                             var cur = elemName(re);
@@ -737,7 +760,7 @@ mgu.run({
             if (page === 0) {
                 for (var i = 0; i < patTaps.length; i++) {
                     var pt = patTaps[i];
-                    if (y >= pt.y && y < pt.y + pt.h && x >= 40 && x < 500) {
+                    if (y >= pt.y && y < pt.y + pt.h && x >= 40 && x < 640) {
                         if (previewing) stopPreview();
                         selectedPattern = pt.index; changed(); return;
                     }
