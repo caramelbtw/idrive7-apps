@@ -33,16 +33,13 @@ const { ReadinessLink, UNITS, ALL } = require('./link');
 const M = require('./monitors');
 const DEMO = require('./demo');
 const BMW = require('./bmw');
-const TP = require('./transport-probe');
-
 const W = 1600, H = 520;
 const GO = '#2fd27a';
 const ENGINES = [0x12, 0x13];
 const READ_MS = 10000, SLOW_MS = 30000;
 const BMW_MASK = 0x0C;            // 19 02 status mask: pending and confirmed (stored) faults, as Fault Scanner's "Current"
-const TABS = ['Readiness', 'Faults', 'Drive plan', 'Probe', 'Sweep', 'Transport'];
+const TABS = ['Readiness', 'Faults', 'Drive plan'];
 const PLAN_PER_PAGE = 4;
-const PROBE_PER_PAGE = 14;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -69,12 +66,9 @@ mgu.run({
                 faults: null,              // [{ code, text, system, systemName, unit, label, sev, bmw }] (see readFaults)
                 online: new Set(),         // ECU addresses that answered the broadcast 19 02 FF
                 readAt: 0, slowAt: 0, error: '',
-                probe: null,               // { rows: [{ section, label, req, detail, err }], step, done }
-                sweep: null,               // { hits: [{ did, hex, data, len }], step, done, ranges, total, scanned }
-                transport: null,           // { results: [{ test, ok, detail, error, raw }], step, done, summary }
             };
         }
-        let page = 0, planPage = 0, probePage = 0, version = 0, busy = false, forced = false, probing = false, sweeping = false, transportProbing = false;
+        let page = 0, planPage = 0, version = 0, busy = false, forced = false;
         const changed = () => { version++; if (loop) loop.kick(); };
 
         /** one request: the demo car's reply or the real unit's (null: no answer) */
@@ -253,7 +247,7 @@ mgu.run({
 
         /** one pass: whatever is due (all of it after Refresh) */
         async function poll() {
-            if (busy || probing || sweeping || !ui.isVisible('MAIN')) return;
+            if (busy || !ui.isVisible('MAIN')) return;
             busy = true;
             try {
                 const demo = useDemo();
@@ -498,430 +492,6 @@ mgu.run({
             if (pages > 1) cv.text('Page ' + (planPage + 1) + ' of ' + pages + ' · Next page for more', 1552, p.y + p.h - 18, 18, t.dim, { align: 'right' });
         }
 
-        /* ---------- diagnostic probe ---------- */
-        const PROBE_PIDS = [0x00, 0x01, 0x20, 0x30, 0x31, 0x40, 0x41, 0x4E];
-        const PID_NAMES = { 0x00: 'Supported 00-1F', 0x01: 'Monitor status', 0x20: 'Supported 20-3F', 0x30: 'Warm-ups', 0x31: 'Distance', 0x40: 'Supported 40-5F', 0x41: 'This drive', 0x4E: 'Time since clear' };
-
-        async function runProbe() {
-            if (probing) return;
-            probing = true;
-            link.wake();
-            const p = { rows: [], step: 'Starting...', done: false };
-            S.probe = p;
-            changed();
-
-            const hxr = (u, max) => u ? u.slice(0, max || 12).map((b) => h2(b)).join(' ') + (u.length > (max || 12) ? ' ..' : '') : '--';
-            const nrc = (u) => !u ? null : u[0] === 0x7F ? (NRC[u[2]] || 'NRC ' + h2(u[2])) : null;
-            const pos = (u) => u && u[0] !== 0x7F;
-            const add = (section, label, req, detail, err) => { p.rows.push({ section, label, req, detail, err: err || '' }); changed(); };
-
-            try {
-                // functional broadcasts
-                p.step = 'Broadcasting OBD...'; changed();
-                const fObd = await askAll(0x01, [0x00]);
-                p.step = 'Broadcasting UDS...'; changed();
-                const fUds = await askAll(0x22, [0xF4, 0x00]);
-                add(true, 'FUNCTIONAL BROADCAST', '', '', '');
-                const fmtMap = (m) => {
-                    const ok = [...m.keys()].filter((a) => pos(m.get(a)));
-                    const bad = [...m.keys()].filter((a) => !pos(m.get(a)));
-                    return { ok, bad, detail: ok.length ? ok.map((a) => '0x' + h2(a)).join(' ') + ' answered' : 'no replies',
-                        err: bad.length ? bad.map((a) => '0x' + h2(a) + ': ' + (nrc(m.get(a)) || '?')).join(', ') : '' };
-                };
-                const ob = fmtMap(fObd), ub = fmtMap(fUds);
-                add(false, 'OBD 01 00 to all', '01 00', ob.detail, ob.err);
-                add(false, 'UDS 22 F400 to all', '22 F4 00', ub.detail, ub.err);
-
-                // per unit: deep probe
-                for (const addr of [0x12, 0x13, 0x18]) {
-                    const name = UNITS[addr];
-                    p.step = name + '...'; changed();
-
-                    // identify
-                    const ident = await ask(addr, 0x22, [0xF1, 0x50]);
-                    if (!ident) { add(true, name + ' (0x' + h2(addr) + ')', '', 'not present — no reply', ''); continue; }
-                    const idx = ident[0] === 0x62 && ident.length >= 6 ? ((ident[3] << 16) | (ident[4] << 8) | ident[5]).toString(16).toUpperCase().padStart(6, '0') : '';
-                    const type = BMW.variant(addr, idx) || '';
-                    const heading = type ? type + ' (' + idx + ')' : idx || 'present';
-                    add(true, name + ' (0x' + h2(addr) + ')', '', heading, nrc(ident) || '');
-                    add(false, 'Identify', '22 F1 50', pos(ident) ? hxr(ident) : '--', nrc(ident) || '');
-
-                    // extended session
-                    const sess = await ask(addr, 0x10, [0x03]);
-                    const extOk = sess && sess[0] === 0x50;
-                    add(false, 'Ext session', '10 03', extOk ? 'accepted' : '--', nrc(sess) || (!sess ? 'no reply' : ''));
-
-                    // UDS readiness PIDs in default session
-                    p.step = name + ' UDS PIDs...'; changed();
-                    add(false, '— UDS (default session)', '', '', '');
-                    const udsResults = {};
-                    for (const pid of PROBE_PIDS) {
-                        const u = await ask(addr, 0x22, [0xF4, pid]);
-                        udsResults[pid] = u;
-                        const ok = pos(u);
-                        add(false, '  ' + PID_NAMES[pid], '22 F4 ' + h2(pid), ok ? (u.length - 3) + 'B: ' + hxr(u.slice(3), 8) : '--', nrc(u) || (!u ? 'no reply' : ''));
-                    }
-
-                    // UDS PIDs after extended session (only if ext was accepted and at least one PID failed)
-                    const anyUdsFailed = PROBE_PIDS.some((pid) => !pos(udsResults[pid]));
-                    if (extOk && anyUdsFailed) {
-                        p.step = name + ' UDS ext...'; changed();
-                        await link.session(addr);
-                        add(false, '— UDS (after 10 03)', '', '', '');
-                        for (const pid of PROBE_PIDS) {
-                            if (pos(udsResults[pid])) continue;
-                            const u = await ask(addr, 0x22, [0xF4, pid]);
-                            const ok = pos(u);
-                            add(false, '  ' + PID_NAMES[pid], '22 F4 ' + h2(pid), ok ? (u.length - 3) + 'B: ' + hxr(u.slice(3), 8) : '--', nrc(u) || (!u ? 'no reply' : ''));
-                        }
-                    }
-
-                    // OBD PIDs
-                    p.step = name + ' OBD PIDs...'; changed();
-                    add(false, '— OBD', '', '', '');
-                    for (const pid of PROBE_PIDS) {
-                        const u = await ask(addr, 0x01, [pid]);
-                        const ok = pos(u);
-                        add(false, '  ' + PID_NAMES[pid], '01 ' + h2(pid), ok ? (u.length - 2) + 'B: ' + hxr(u.slice(2), 8) : '--', nrc(u) || (!u ? 'no reply' : ''));
-                    }
-
-                    // DTC services
-                    p.step = name + ' faults...'; changed();
-                    add(false, '— Fault services', '', '', '');
-
-                    const f19 = await ask(addr, 0x19, [0x02, BMW_MASK]);
-                    const nd = f19 && f19[0] === 0x59 ? Math.floor((f19.length - 3) / 4) : null;
-                    add(false, '  BMW faults', '19 02', nd !== null ? nd + ' DTCs' : '--', nrc(f19) || (!f19 ? 'no reply' : ''));
-
-                    for (const dtcSid of [0x03, 0x07, 0x0A]) {
-                        const dtcName = { 0x03: 'Confirmed P-codes', 0x07: 'Pending P-codes', 0x0A: 'Permanent P-codes' }[dtcSid];
-                        const u = await ask(addr, dtcSid, []);
-                        const ok = pos(u);
-                        const count = ok && u.length >= 2 ? Math.floor((u.length - 1) / 2) : null;
-                        add(false, '  ' + dtcName, h2(dtcSid), ok ? (count || 0) + ' codes' : '--', nrc(u) || (!u ? 'no reply' : ''));
-                    }
-                }
-            } catch (e) { log.warn('probe: ' + e); }
-
-            p.step = '';
-            p.done = true;
-            probing = false;
-            changed();
-        }
-
-        function drawProbe(cv, t) {
-            const ERR_COLOR = '#e05555';
-            const p = G.panel(cv, t, 24, 44, 1552, 468, 'Diagnostic Probe');
-            const sub = S.probe ? (S.probe.done ? S.probe.rows.length + ' rows · Refresh to re-scan' : S.probe.step || 'Scanning...') : 'Press Refresh to scan';
-            cv.text(sub, 1552, 86, 18, t.dim, { align: 'right' });
-
-            if (!S.probe || !S.probe.rows.length) {
-                cv.text(S.probe ? 'Scanning the diagnostic bus...' : 'Navigate here and press Refresh to probe the diagnostic bus.', 48, 200, 24, t.dim);
-                return;
-            }
-
-            // columns: label | req | detail | error
-            const rows = S.probe.rows, rh = 26, maxRows = Math.min(PROBE_PER_PAGE, Math.floor((p.h - 70) / rh));
-            const pages = Math.ceil(rows.length / maxRows) || 1;
-            probePage = Math.min(probePage, pages - 1);
-            const shown = rows.slice(probePage * maxRows, (probePage + 1) * maxRows);
-
-            // column headers
-            cv.text('Request', 330, 100, 14, withAlpha(t.dim, 0.6), { font: 'num' });
-            cv.text('Result', 530, 100, 14, withAlpha(t.dim, 0.6));
-            cv.text('Error', 1050, 100, 14, withAlpha(ERR_COLOR, 0.6));
-
-            shown.forEach((r, i) => {
-                const y = 118 + i * rh;
-                if (r.section) {
-                    cv.text(r.label, 48, y, 18, t.text, { font: 'bold' });
-                    if (r.detail) cv.text(fitText(cv, r.detail, 16, 420), 1130, y, 16, r.detail.indexOf('not present') >= 0 ? t.dim : t.text);
-                    if (r.err) cv.text(fitText(cv, r.err, 14, 300), 1050, y, 14, ERR_COLOR);
-                } else if (r.label.charAt(0) === '—') {
-                    cv.text(r.label, 60, y, 16, withAlpha(t.text, 0.7), { font: 'bold' });
-                } else {
-                    cv.text(fitText(cv, r.label, 16, 240), 72, y, 16, t.dim);
-                    cv.text(r.req, 330, y, 14, withAlpha(t.text, 0.45), { font: 'num' });
-                    const good = r.detail !== '--' && !r.err;
-                    cv.text(fitText(cv, r.detail, 15, 480), 530, y, 15, good ? GO : t.dim, { font: r.detail.indexOf('B:') >= 0 ? 'num' : undefined });
-                    if (r.err) cv.text(fitText(cv, r.err, 14, 480), 1050, y, 14, ERR_COLOR);
-                }
-            });
-
-            if (pages > 1) cv.text('Page ' + (probePage + 1) + ' of ' + pages, 1552, p.y + p.h - 18, 18, t.dim, { align: 'right' });
-        }
-
-        /* ---------- DID sweep ---------- */
-        const SWEEP_RANGES = [
-            [0xF400, 0xF4FF, 'ISO 27145 OBD-II (F4xx)'],
-            [0xF150, 0xF1FF, 'Identification (F1xx)'],
-            [0xD000, 0xD0FF, 'BMW live data 1 (D0xx)'],
-            [0xD100, 0xD1FF, 'BMW live data 2 (D1xx)'],
-            [0xD200, 0xD2FF, 'BMW live data 3 (D2xx)'],
-            [0xD300, 0xD3FF, 'BMW diagnostic (D3xx)'],
-            [0x1000, 0x10FF, 'Application (10xx)'],
-            [0x1800, 0x18FF, 'Application (18xx)'],
-            [0x2000, 0x20FF, 'Application (20xx)'],
-            [0x2800, 0x28FF, 'Application (28xx)'],
-            [0x3000, 0x30FF, 'Application (30xx)'],
-            [0xE000, 0xE0FF, 'BMW extended (E0xx)'],
-        ];
-        let sweepPage = 0;
-        const SWEEP_PER_PAGE = 14;
-        const fs = typeof require !== 'undefined' ? (function () { try { return require('fs'); } catch (e) { return null; } })() : null;
-
-        async function runSweep() {
-            if (sweeping) return;
-            sweeping = true;
-            link.wake();
-            const addr = 0x12;
-            const total = SWEEP_RANGES.reduce((s, r) => s + r[1] - r[0] + 1, 0);
-            const sw = { hits: [], step: 'Starting...', done: false, ranges: SWEEP_RANGES.map((r) => r[2]), total, scanned: 0, logLines: [] };
-            S.sweep = sw;
-            sweepPage = 0;
-            changed();
-
-            const h4 = (n) => n.toString(16).toUpperCase().padStart(4, '0');
-            const hxr = (u, max) => u.slice(0, max || 16).map((b) => h2(b)).join(' ') + (u.length > (max || 16) ? ' ..' : '');
-            const nrcName = (c) => NRC[c] || 'NRC ' + h2(c);
-            const logPath = ctx.dataDir + '/sweep_' + new Date().toISOString().replace(/[:.]/g, '-') + '.log';
-            const logLine = (line) => { sw.logLines.push(line); if (fs) try { fs.appendFileSync(logPath, line + '\n'); } catch (e) { /* */ } };
-
-            logLine('# DID sweep on 0x' + h2(addr) + ' at ' + new Date().toISOString());
-            logLine('# Ranges: ' + SWEEP_RANGES.map((r) => r[2] + ' ' + h4(r[0]) + '-' + h4(r[1])).join(', '));
-            logLine('# Format: DID | status | len | hex data');
-            logLine('#');
-
-            try {
-                // enter extended session first (some DIDs only appear after)
-                sw.step = 'Entering ext session...'; changed();
-                const extOk = await link.session(addr);
-                logLine('# Extended session (10 03): ' + (extOk ? 'accepted' : 'refused/no reply'));
-
-                for (const [lo, hi, label] of SWEEP_RANGES) {
-                    sw.step = label + '...'; changed();
-                    logLine('#');
-                    logLine('# --- ' + label + ' (' + h4(lo) + '-' + h4(hi) + ') ---');
-
-                    for (let did = lo; did <= hi; did++) {
-                        // re-enter ext session every 32 DIDs to keep it alive (S3 timeout ~5s)
-                        if (extOk && ((did - lo) & 0x1F) === 0 && did !== lo) await link.session(addr);
-
-                        const u = await link.sweep(addr, did);
-                        sw.scanned++;
-                        if ((sw.scanned & 0x0F) === 0) changed();
-
-                        if (!u) {
-                            logLine(h4(did) + ' | no reply |   |');
-                            continue;
-                        }
-                        if (u[0] === 0x7F) {
-                            const code = u[2];
-                            // only log non-trivial refusals (skip 0x31 not available, 0x11 not supported — they're the norm)
-                            if (code !== 0x31 && code !== 0x11 && code !== 0x12 && code !== 0x7E && code !== 0x7F) {
-                                logLine(h4(did) + ' | ' + nrcName(code).padEnd(24) + ' |   | ' + hxr(u));
-                            } else {
-                                logLine(h4(did) + ' | ' + nrcName(code).padEnd(24) + ' |   |');
-                            }
-                            continue;
-                        }
-                        // positive reply: 62 <DID hi> <DID lo> <data...>
-                        const data = u.length > 3 ? u.slice(3) : [];
-                        const hex = hxr(data, 32);
-                        logLine(h4(did) + ' | POSITIVE' + ' '.repeat(16) + ' | ' + String(data.length).padStart(2) + ' | ' + hex);
-                        sw.hits.push({ did, hex: h4(did), data: data.slice(), len: data.length, raw: hex, range: label });
-                        changed();
-                    }
-                }
-
-                // second pass: retry hits without ext session to see which need it
-                if (extOk && sw.hits.length > 0) {
-                    sw.step = 'Checking which need ext session...'; changed();
-                    logLine('#');
-                    logLine('# --- Retry hits in DEFAULT session ---');
-                    // wait for ext session to expire
-                    await sleep(6000);
-                    for (const hit of sw.hits) {
-                        const u = await link.sweep(addr, hit.did);
-                        const ok = u && u[0] !== 0x7F;
-                        hit.needsExt = !ok;
-                        logLine(hit.hex + ' | ' + (ok ? 'also in default' : 'NEEDS ext session') + ' | ' + (ok && u.length > 3 ? u.slice(3).length : '--'));
-                    }
-                }
-            } catch (e) { log.warn('sweep: ' + e); logLine('# ERROR: ' + e); }
-
-            logLine('#');
-            logLine('# Done. ' + sw.hits.length + ' positive replies out of ' + sw.scanned + ' scanned.');
-            logLine('# Hits: ' + sw.hits.map((h) => h.hex).join(', '));
-            sw.step = '';
-            sw.done = true;
-            sweeping = false;
-            changed();
-            log.info('sweep done: ' + sw.hits.length + ' hits, log at ' + logPath);
-        }
-
-        function drawSweep(cv, t) {
-            const ERR_COLOR = '#e05555';
-            const p = G.panel(cv, t, 24, 44, 1552, 468, 'DID Sweep — Engine 0x12');
-
-            const sw = S.sweep;
-            if (!sw) {
-                cv.text('Press Refresh to sweep all BMW DID ranges on the engine unit.', 48, 160, 22, t.dim);
-                cv.text('This sends ~' + SWEEP_RANGES.reduce((s, r) => s + r[1] - r[0] + 1, 0) + ' read requests (service 22) across ' + SWEEP_RANGES.length + ' ranges.', 48, 200, 18, t.dim);
-                cv.text('Replies are logged to a file for matching against MHD.', 48, 230, 18, t.dim);
-                cv.text('Ranges: ' + SWEEP_RANGES.map((r) => r[2]).join(' · '), 48, 270, 16, withAlpha(t.dim, 0.6));
-                return;
-            }
-
-            // progress bar
-            const pct = sw.total ? Math.round(100 * sw.scanned / sw.total) : 0;
-            const sub = sw.done ? sw.hits.length + ' identifiers found · ' + sw.scanned + ' scanned · Refresh to re-sweep' : sw.step + '  ' + pct + '% (' + sw.scanned + '/' + sw.total + ')';
-            cv.text(sub, 1552, 86, 16, t.dim, { align: 'right' });
-            if (!sw.done) {
-                const bw = 500, bx = 1052, by = 68, bh = 8;
-                cv.roundRect(bx, by, bw, bh, 4, withAlpha(t.dim, 0.15));
-                if (pct > 0) cv.roundRect(bx, by, Math.max(8, bw * pct / 100), bh, 4, GO);
-            }
-
-            if (!sw.hits.length && !sw.done) {
-                cv.text('Scanning... no positive replies yet.', 48, 200, 22, t.dim);
-                return;
-            }
-            if (!sw.hits.length && sw.done) {
-                cv.text('No positive replies found in any range.', 48, 200, 22, ERR_COLOR);
-                return;
-            }
-
-            // column headers
-            cv.text('DID', 48, 108, 14, withAlpha(t.dim, 0.6), { font: 'num' });
-            cv.text('Range', 130, 108, 14, withAlpha(t.dim, 0.6));
-            cv.text('Len', 430, 108, 14, withAlpha(t.dim, 0.6));
-            cv.text('Data', 490, 108, 14, withAlpha(t.dim, 0.6), { font: 'num' });
-            cv.text('Ext?', 1100, 108, 14, withAlpha(t.dim, 0.6));
-            cv.text('Readiness?', 1250, 108, 14, withAlpha(t.dim, 0.6));
-
-            const hits = sw.hits, rh = 26, maxRows = Math.min(SWEEP_PER_PAGE, Math.floor((p.h - 90) / rh));
-            const pages = Math.ceil(hits.length / maxRows) || 1;
-            sweepPage = Math.min(sweepPage, pages - 1);
-            const shown = hits.slice(sweepPage * maxRows, (sweepPage + 1) * maxRows);
-
-            shown.forEach((h, i) => {
-                const y = 130 + i * rh;
-                cv.text(h.hex, 48, y, 16, GO, { font: 'num' });
-                cv.text(fitText(cv, h.range, 14, 280), 130, y, 14, t.dim);
-                cv.text(String(h.len), 430, y, 14, t.text, { font: 'num' });
-                cv.text(fitText(cv, h.raw, 14, 580, { font: 'num' }), 490, y, 14, withAlpha(t.text, 0.7), { font: 'num' });
-                if (h.needsExt !== undefined) cv.text(h.needsExt ? 'YES' : 'no', 1100, y, 14, h.needsExt ? '#e0a030' : t.dim);
-                // flag potential readiness: 4 data bytes in F4xx range, or any 4-byte result with monitor-like bit patterns
-                const maybe = (h.len === 4 && h.did >= 0xF400 && h.did <= 0xF4FF) || (h.len === 4 && h.data.length === 4 && (h.data[1] & 0x07) !== 0);
-                if (maybe) cv.text('likely', 1250, y, 14, '#e0a030', { font: 'bold' });
-            });
-
-            if (pages > 1) cv.text('Page ' + (sweepPage + 1) + ' of ' + pages, 1552, p.y + p.h - 18, 18, t.dim, { align: 'right' });
-        }
-
-        /* ---------- transport probe ---------- */
-        let transportPage = 0;
-        const TRANSPORT_PER_PAGE = 14;
-
-        async function runTransportProbe() {
-            if (transportProbing) return;
-            transportProbing = true;
-            const tp = { results: [], step: 'Starting transport probe...', done: false, summary: '' };
-            S.transport = tp;
-            transportPage = 0;
-            changed();
-
-            try {
-                const r = await TP.probe(ctx.signals, log, {
-                    onStep: (step, count) => { tp.step = step; changed(); },
-                });
-                tp.results = r.results;
-                tp.summary = r.summary;
-            } catch (e) {
-                log.warn('transport probe: ' + e);
-                tp.summary = 'Error: ' + e.message;
-            }
-
-            tp.step = '';
-            tp.done = true;
-            transportProbing = false;
-            changed();
-        }
-
-        function drawTransport(cv, t) {
-            const ERR_COLOR = '#e05555';
-            const CYAN = '#40c8e0';
-            const p = G.panel(cv, t, 24, 44, 1552, 468, 'Transport Probe — CAN / DoIP / TASU');
-
-            const tp = S.transport;
-            if (!tp) {
-                cv.text('Press Refresh to probe for alternate diagnostic transports.', 48, 140, 22, t.dim);
-                cv.text('Tests whether this head unit can reach the DME (engine ECU) through:', 48, 180, 18, t.dim);
-                cv.text('1. SocketCAN — raw CAN bus (if the MGU has CAN interfaces)', 72, 216, 18, t.dim);
-                cv.text('2. DoIP — Diagnostics over IP on port 13400 (vehicle Ethernet)', 72, 244, 18, t.dim);
-                cv.text('3. TASU with alternate source addresses (0xF1 external tester)', 72, 272, 18, t.dim);
-                cv.text('Every request is OBD-II mode 01 PID 00 (supported PIDs) — harmless, read-only.', 48, 316, 16, withAlpha(t.dim, 0.7));
-                cv.text('The goal: find a transport where the DME answers readiness requests.', 48, 342, 16, withAlpha(t.dim, 0.7));
-                return;
-            }
-
-            const sub = tp.done
-                ? tp.results.length + ' tests · ' + tp.results.filter((r) => r.ok).length + ' passed · Refresh to re-probe'
-                : tp.step || 'Probing...';
-            cv.text(sub, 1552, 86, 16, t.dim, { align: 'right' });
-
-            if (!tp.results.length && !tp.done) {
-                cv.text('Probing transports...', 48, 200, 22, t.dim);
-                return;
-            }
-
-            // summary banner
-            if (tp.done && tp.summary) {
-                const anyOk = tp.results.some((r) => r.ok && !r.test.includes('0xF2') && !r.test.includes('installed'));
-                const bannerColor = anyOk ? GO : '#e0a030';
-                cv.roundRect(40, 94, 900, 32, 6, withAlpha(bannerColor, 0.15));
-                cv.text(fitText(cv, tp.summary, 18, 880, { font: 'bold' }), 52, 118, 18, bannerColor, { font: 'bold' });
-            }
-
-            // column headers
-            const ry = tp.done && tp.summary ? 140 : 108;
-            cv.text('Test', 48, ry, 14, withAlpha(t.dim, 0.6), { font: 'bold' });
-            cv.text('Result', 530, ry, 14, withAlpha(t.dim, 0.6));
-            cv.text('Error / Note', 1000, ry, 14, withAlpha(t.dim, 0.6));
-
-            const rows = tp.results, rh = 28;
-            const baseY = ry + 14;
-            const maxRows = Math.min(TRANSPORT_PER_PAGE, Math.floor((p.y + p.h - baseY - 20) / rh));
-            const pages = Math.ceil(rows.length / maxRows) || 1;
-            transportPage = Math.min(transportPage, pages - 1);
-            const shown = rows.slice(transportPage * maxRows, (transportPage + 1) * maxRows);
-
-            shown.forEach((r, i) => {
-                const y = baseY + 4 + i * rh;
-                // status indicator
-                const sc = r.ok ? GO : (r.error ? ERR_COLOR : t.dim);
-                cv.circle(56, y + 2, 6, sc);
-                if (r.ok) {
-                    cv.line(52, y + 2, 55, y + 5, 2, t.bg);
-                    cv.line(55, y + 5, 60, y - 2, 2, t.bg);
-                }
-                // test name
-                const isTasu = r.test.startsWith('TASU');
-                const isCan = r.test.startsWith('CAN');
-                const isDoip = r.test.startsWith('DoIP');
-                const nameColor = isTasu ? CYAN : isCan ? '#e0a030' : isDoip ? '#a080e0' : t.text;
-                cv.text(fitText(cv, r.test, 16, 440), 72, y + 7, 16, nameColor);
-                // detail
-                const detailColor = r.ok ? GO : t.dim;
-                cv.text(fitText(cv, r.detail, 15, 440), 530, y + 7, 15, detailColor, { font: r.raw ? 'num' : undefined });
-                // error
-                if (r.error) cv.text(fitText(cv, r.error, 14, 540), 1000, y + 7, 14, r.ok ? t.dim : ERR_COLOR);
-            });
-
-            if (pages > 1) cv.text('Page ' + (transportPage + 1) + ' of ' + pages, 1552, p.y + p.h - 18, 18, t.dim, { align: 'right' });
-        }
-
         let drawn = -1;
         async function render(force) {
             if (!force && drawn === version) return;
@@ -930,30 +500,21 @@ mgu.run({
             if (page === 0) { drawSummary(cv, t, v); drawMonitors(cv, t, v); drawAdvice(cv, t, v); }
             else if (page === 1) drawFaults(cv, t);
             else if (page === 2) drawPlan(cv, t, v);
-            else if (page === 3) drawProbe(cv, t);
-            else if (page === 4) drawSweep(cv, t);
-            else drawTransport(cv, t);
             const reading = S.phase === 'connecting' || busy;
-            G.frame(cv, t, TABS, page, [S.demo && { text: 'DEMO' }, reading && { text: 'READING', color: 'accent2' }, probing && { text: 'PROBING', color: 'accent2' }, sweeping && { text: 'SWEEPING', color: 'accent2' }, transportProbing && { text: 'TESTING', color: 'accent2' }]);
+            G.frame(cv, t, TABS, page, [S.demo && { text: 'DEMO' }, reading && { text: 'READING', color: 'accent2' }]);
             await ui.image('MAIN_GFX', cv);
         }
 
-        ui.onClick('BTN_REFRESH', () => { if (page === 5) { runTransportProbe(); } else if (page === 4) { runSweep(); } else if (page === 3) { runProbe(); } else { forced = true; poll(); } changed(); });
+        ui.onClick('BTN_REFRESH', () => { forced = true; poll(); changed(); });
         ui.onClick('BTN_PAGE', () => {
             const pl = view().plan, pages = Math.ceil(pl.steps.length / PLAN_PER_PAGE);
             if (page === 2 && planPage + 1 < pages) planPage++;
-            else if (page === 3 && S.probe) { const pp = Math.ceil(S.probe.rows.length / PROBE_PER_PAGE) || 1; if (probePage + 1 < pp) { probePage++; changed(); return; } else { page = (page + 1) % TABS.length; probePage = 0; } }
-            else if (page === 4 && S.sweep && S.sweep.hits.length) { const sp = Math.ceil(S.sweep.hits.length / SWEEP_PER_PAGE) || 1; if (sweepPage + 1 < sp) { sweepPage++; changed(); return; } else { page = (page + 1) % TABS.length; sweepPage = 0; } }
-            else if (page === 5 && S.transport && S.transport.results.length) { const tp = Math.ceil(S.transport.results.length / TRANSPORT_PER_PAGE) || 1; if (transportPage + 1 < tp) { transportPage++; changed(); return; } else { page = 0; transportPage = 0; } }
-            else { page = (page + 1) % TABS.length; planPage = 0; probePage = 0; sweepPage = 0; transportPage = 0; }
+            else { page = (page + 1) % TABS.length; planPage = 0; }
             changed();
         });
         ctx.onTab((i) => {
             if (i === page && i === 2) { const pages = Math.ceil(view().plan.steps.length / PLAN_PER_PAGE) || 1; planPage = (planPage + 1) % pages; }
-            else if (i === page && i === 3 && S.probe) { const pp = Math.ceil(S.probe.rows.length / PROBE_PER_PAGE) || 1; probePage = (probePage + 1) % pp; }
-            else if (i === page && i === 4 && S.sweep && S.sweep.hits.length) { const sp = Math.ceil(S.sweep.hits.length / SWEEP_PER_PAGE) || 1; sweepPage = (sweepPage + 1) % sp; }
-            else if (i === page && i === 5 && S.transport && S.transport.results.length) { const tp = Math.ceil(S.transport.results.length / TRANSPORT_PER_PAGE) || 1; transportPage = (transportPage + 1) % tp; }
-            else { page = i; planPage = 0; probePage = 0; sweepPage = 0; transportPage = 0; if (i === 3 && !S.probe && !probing) runProbe(); if (i === 5 && !S.transport && !transportProbing) runTransportProbe(); }
+            else { page = i; planPage = 0; }
             changed();
         });
         ctx.onLayout(changed);
