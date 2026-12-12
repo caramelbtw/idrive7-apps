@@ -173,6 +173,7 @@ function Sequencer(link, log) {
     this._timer = null;
     this._tpTimer = null;
     this._controlled = {};
+    this._batchOk = null;
     this.startedAt = 0;
     this.maxRunMs = 0;
 }
@@ -245,25 +246,59 @@ Sequencer.prototype._applyStep = function (s) {
     var i;
     for (i = 0; i < onElems.length; i++) onSet[onElems[i]] = true;
 
+    var toOn = [], toOff = [];
+    for (i = 0; i < this.discovered.length; i++) {
+        var e = this.discovered[i].elem;
+        if (onSet[e] && !this._controlled[e]) toOn.push(e);
+        else if (!onSet[e] && this._controlled[e]) toOff.push(e);
+    }
+
+    var self = this;
+
+    if (toOn.length === 0 && toOff.length > 1) {
+        this._controlled = {};
+        return this.link.ioRestore(ECU_BDC, this.ioDid).catch(function () {});
+    }
+
+    if (toOn.length > 2 && toOff.length === 0 && this._batchOk !== false) {
+        return this.link.ioBatchOn(ECU_BDC, this.ioDid, toOn).then(function (ok) {
+            if (!self.running) return;
+            if (ok) {
+                self._batchOk = true;
+                for (var j = 0; j < toOn.length; j++) self._controlled[toOn[j]] = true;
+            } else {
+                self._batchOk = false;
+                return self._applySequential(toOn, toOff);
+            }
+        }).catch(function () {
+            self._batchOk = false;
+            return self._applySequential(toOn, toOff);
+        });
+    }
+
+    return this._applySequential(toOn, toOff);
+};
+
+Sequencer.prototype._applySequential = function (toOn, toOff) {
     var self = this;
     var chain = Promise.resolve();
-    for (i = 0; i < this.discovered.length; i++) {
-        (function (d) {
-            var e = d.elem;
-            if (onSet[e] && !self._controlled[e]) {
-                chain = chain.then(function () {
-                    if (!self.running) return;
-                    self._controlled[e] = true;
-                    return self.link.ioControl(ECU_BDC, self.ioDid, e, true);
-                });
-            } else if (!onSet[e] && self._controlled[e]) {
-                chain = chain.then(function () {
-                    if (!self.running) return;
-                    delete self._controlled[e];
-                    return self.link.ioControl(ECU_BDC, self.ioDid, e, false);
-                });
-            }
-        })(this.discovered[i]);
+    for (var i = 0; i < toOn.length; i++) {
+        (function (e) {
+            chain = chain.then(function () {
+                if (!self.running) return;
+                self._controlled[e] = true;
+                return self.link.ioControl(ECU_BDC, self.ioDid, e, true);
+            });
+        })(toOn[i]);
+    }
+    for (var j = 0; j < toOff.length; j++) {
+        (function (e) {
+            chain = chain.then(function () {
+                if (!self.running) return;
+                delete self._controlled[e];
+                return self.link.ioControl(ECU_BDC, self.ioDid, e, false);
+            });
+        })(toOff[j]);
     }
     return chain;
 };

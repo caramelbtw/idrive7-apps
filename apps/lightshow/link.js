@@ -90,7 +90,7 @@ class CoderLink {
         diag.busyLog = false;
         LINKS.set(this, diag);
         this.log = log;
-        this.gapMs = (opts && opts.gapMs) || 40;
+        this.gapMs = (opts && opts.gapMs) || 10;
         this.timeoutMs = (opts && opts.timeoutMs) || 4000;
         this.silentAfter = (opts && opts.silentAfter) || 3;
         this.misses = {};
@@ -166,6 +166,16 @@ class CoderLink {
     async ioControl(ecu, did, element, on) {
         var d1 = parseInt(did.slice(0, 2), 16), d2 = parseInt(did.slice(2, 4), 16);
         var r = await this.ask(ecu, 0x2F, [d1, d2, 0x03, element, on ? 0x01 : 0x00]);
+        return r && r[0] === 0x6F;
+    }
+
+    async ioBatchOn(ecu, did, elements) {
+        var d1 = parseInt(did.slice(0, 2), 16), d2 = parseInt(did.slice(2, 4), 16);
+        var payload = [d1, d2, 0x03];
+        for (var i = 0; i < elements.length; i++) {
+            payload.push(elements[i], 0x01);
+        }
+        var r = await this.ask(ecu, 0x2F, payload);
         return r && r[0] === 0x6F;
     }
 
