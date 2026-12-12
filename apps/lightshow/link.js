@@ -106,7 +106,7 @@ class CoderLink {
     silent(target) { return (this.misses[target] || 0) >= this.silentAfter; }
     wake(target) { if (target === undefined) this.misses = {}; else delete this.misses[target]; }
 
-    ask(target, sid, data) {
+    ask(target, sid, data, opts) {
         var d = Array.isArray(data) ? data.slice() : [];
         try { check(target, sid, d); } catch (e) {
             this.stats.blocked++;
@@ -122,12 +122,14 @@ class CoderLink {
                 self.stats.sent++;
                 if (sid === 0x2E) self.stats.writes++;
                 if (sid === 0x2F) self.stats.io++;
-                var timeout = sid === 0x2F ? 2000
+                var timeout = opts && opts.timeoutMs ? opts.timeoutMs
+                    : sid === 0x2F ? 2000
                     : sid === 0x2E ? 6000
                     : sid === 0x3E ? 1500
                     : self.timeoutMs;
+                // the transport turns a request away while it is busy: ask again after 20 ms, not the kit's seconds
                 var uds = await LINKS.get(self).physical(
-                    target, sid, d, timeout, replyTo(sid, d)
+                    target, sid, d, timeout, replyTo(sid, d), { retryBaseMs: 20, maxRetries: 6 }
                 );
                 if (!uds) { self.stats.missed++; self.misses[target] = (self.misses[target] || 0) + 1; return null; }
                 self.misses[target] = 0;
@@ -169,31 +171,24 @@ class CoderLink {
         return r && r[0] === 0x6F;
     }
 
-    async ioBatchOn(ecu, did, elements) {
+    // returnControlToECU needs the element and a 00 state byte: without them the BDC answers NRC 13
+    async ioReturn(ecu, did, element) {
         var d1 = parseInt(did.slice(0, 2), 16), d2 = parseInt(did.slice(2, 4), 16);
-        var payload = [d1, d2, 0x03];
-        for (var i = 0; i < elements.length; i++) {
-            payload.push(elements[i], 0x01);
-        }
-        var r = await this.ask(ecu, 0x2F, payload);
+        var r = await this.ask(ecu, 0x2F, [d1, d2, 0x00, element, 0x00]);
         return r && r[0] === 0x6F;
     }
 
-    async ioRestore(ecu, did) {
-        var d1 = parseInt(did.slice(0, 2), 16), d2 = parseInt(did.slice(2, 4), 16);
-        var r = await this.ask(ecu, 0x2F, [d1, d2, 0x00]);
-        return r && r[0] === 0x6F;
+    /** LEUCHTEN_FUNKTION: the BDC lights function fn for ticks x 10 ms, then switches it off itself. true | 'NRC xx' | null */
+    async lightFn(ecu, fn, ticks) {
+        var r = await this.ask(ecu, 0x2E, [0xD5, 0x42, 0x00, fn, (ticks >> 8) & 0xFF, ticks & 0xFF], { timeoutMs: 1500 });
+        if (!r) return null;
+        return r[0] === 0x6E ? true : 'NRC ' + hx(r[2]);
     }
 
     async identify(ecu) {
         var r = await this.ask(ecu, 0x22, [0xF1, 0x50]);
         if (!r || r[0] !== 0x62 || r.length < 6) return '';
         return ((r[3] << 16) | (r[4] << 8) | r[5]).toString(16).toUpperCase().padStart(6, '0');
-    }
-
-    abort() {
-        this.chain = Promise.resolve();
-        this.next = 0;
     }
 
     queue(run) {

@@ -1,80 +1,55 @@
 # LightShow
 
-BMW light show sequencer and DRL brightness control for the G01 X3, running on the MGU head unit (iDrive 7 / iDrive 8).
+BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 / iDrive 8). For use on private property only.
 
 ## Pages
 
 | Page | What it does |
 |------|-------------|
-| **Strobe** | Pick a pattern, set the speed, and play a choreographed light show using real-time IOControl commands to the BDC. A live car diagram shows which lights are on. |
-| **DRL** | Set DRL LED brightness on both headlight modules (FLM left + right). |
+| **Strobe** | Pick a pattern and speed, then Play. The lamp strip lights up as each flash is acknowledged. Preview runs the pattern on screen only. |
+| **Manual** | Switch single BDC outputs on and off; Restore All hands them back to the car. |
+| **Custom** | Save the outputs switched on in Manual as a set and switch them on again later. |
+| **Setup** | Connection, safety guards, theme, interior outputs on Manual, output names. |
 
 ## Patterns
 
-| Pattern | Description |
-|---------|-------------|
-| Wig-Wag | Alternating left-right headlights |
-| Dual Flash | All lights flash on and off together |
-| DRL Alternate | DRLs alternate left and right |
-| Front / Rear | Front lights then rear lights |
-| Sequential | Lights sweep left to right then back |
-| Strobe Front | Rapid high beam strobe |
-| Red & Blue | Alternating left-right rapid flash |
-| Random | Random lights at random intervals |
+| Pattern | Lamps |
+|---------|-------|
+| Lightning | Rapid high beam strobe |
+| Pursuit | High beam bursts of four |
+| Crossfire | Corner lights left / right |
+| Ping-Pong | Turn signals left / right |
+| Thunder | High beam, then fog lights |
+| Afterburner | Brake, reverse, rear fog |
+| Orbit | Every lamp around the car |
+| Chaos | A random lamp every step |
+
+Speed scales both the flash length and the step. Every flash is at most 500 ms and the gap between flashes stays under 500 ms; the head unit's transport takes about 200 ms per request, so no step is faster than that.
 
 ## How it works
 
-### Strobe (IOControl)
+### Strobe (light functions)
 
-The strobe sequencer sends **InputOutputControlByIdentifier** (service 0x2F) commands to the BDC to toggle individual light circuits on and off in timed patterns:
+Each flash is one **LEUCHTEN_FUNKTION** write to the BDC: `2E D542 00 <function> <time in 10 ms>`. The BDC lights its own lamp function and switches it off again by itself after the time, so a flash stays short however slowly requests travel. Stop cuts the last flash (`time 00 00`) and leaves the extended session (`10 01`).
 
-- `0x2F <DID> 03 01` — turn a light on (shortTermAdjustment)
-- `0x2F <DID> 03 00` — turn a light off
-- `0x2F <DID> 00` — return control to ECU (restore)
+### Manual (digital outputs)
 
-When the show stops, every controlled light is restored to ECU control.
+- `2F <4501 | E3B5> 03 <element> 01` / `00`: output on / off (shortTermAdjustment)
+- `2F <4501 | E3B5> 00 <element> 00`: hand the output back to the car (returnControlToECU)
 
-### DRL brightness (coding)
-
-1. Reads the FLM coding block with **ReadDataByIdentifier** (service 0x22)
-2. On a tap, enters an **extended diagnostic session** (0x10 03)
-3. Writes the modified block with **WriteDataByIdentifier** (0x2E)
-4. Returns to the **default session** (0x10 01)
+The outputs are counted from the status read (`22 4500` / `22 E3B9`) at start: nothing is switched until you tap.
 
 ## Control units
 
 | Address | Unit | Used for |
 |---------|------|----------|
-| 0x40 | BDC (body) | Light output IOControl (strobe) |
-| 0x43 | FLM left headlight | DRL brightness coding |
-| 0x44 | FLM right headlight | DRL brightness coding |
-
-## Light outputs (BDC IOControl)
-
-| DID | Light |
-|-----|-------|
-| 60FD | Low Beam L |
-| 60FE | Low Beam R |
-| 60FF | High Beam L |
-| 6100 | High Beam R |
-| 6101 | DRL L |
-| 6102 | DRL R |
-| 6103 | Front Fog L |
-| 6104 | Front Fog R |
-| 6105 | Turn Signal L |
-| 6106 | Turn Signal R |
-| 6107 | Tail Light L |
-| 6108 | Tail Light R |
-| 6109 | License Plate |
-| 610A | Rear Fog |
+| 0x40 | BDC (body) | Light functions (strobe), digital outputs (manual) |
 
 ## Files
 
 | File | What it is |
 |------|-----------|
-| `main.js` | The app: pages, drawing, user interaction |
-| `strobe.js` | Light definitions, pattern library, sequencer engine |
-| `link.js` | Diagnostic link (coding reads/writes + IOControl, with allowlist) |
-| `coding.js` | DRL brightness option definition |
-| `demo.js` | Demo mode: simulated ECU and IOControl responses |
+| `main.js` | The app: pages, drawing, input |
+| `strobe.js` | Patterns, timing, strobe engine, manual outputs |
+| `link.js` | Diagnostic link with an allowlist of services and DIDs |
 | `app.json` | App manifest |
