@@ -26,6 +26,16 @@ BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 /
 
 Speed scales both the flash length and the step. Every flash is at most 500 ms and the gap between flashes stays under 500 ms; the head unit's transport takes about 200 ms per request, so no step is faster than that.
 
+## Brake pedal override
+
+With any pattern and speed, pressing the brake pedal pauses the strobe: nothing more is flashed,
+the last flash goes out by itself within its on time, and the car's own brake lights show. The
+strobe carries on when the pedal is released. The pedal comes from the DSC's
+`VehicleStabilizationManagement.StabilizationManagement.statusBrakingDriver` signal (SOME/IP, no
+diagnostic traffic). While the pedal is down only TesterPresent is sent, to keep the session.
+Setup shows the pedal state; "No signal" means this car's head unit doesn't offer it and the
+override is off. The time held counts toward Max run.
+
 ## How it works
 
 ### Strobe (light functions)

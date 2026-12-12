@@ -83,6 +83,20 @@ function stepAt(p, i, prev) {
 
 var noop = function () {};
 
+/* The driver's brake pedal, from the DSC over SOME/IP (no diagnostic traffic): while it is pressed
+ * the strobe holds, so the car's own brake lights show. */
+var BRAKE_SIGNAL = { iface: 'de.bmw.chassis.VehicleStabilizationManagement', field: 'StabilizationManagement', member: 'statusBrakingDriver' };
+/** statusBrakingDriver, as an enum name or wire number -> true (braking) / false / null (no value). */
+function brakeOf(raw) {
+    if (typeof raw === 'boolean') return raw;
+    if (typeof raw === 'number') return raw === 1 || raw === 2 ? true : raw === 0 ? false : null;
+    var s = String(raw == null ? '' : raw).toUpperCase();
+    if (!s || /UNGUELTIG|INVALID|SIGNAL|NICHT_VERFUEGBAR/.test(s)) return null;
+    if (/KEIN|NICHT|NO_?BRAK|NONE|INAKTIV|INACTIVE|NOT/.test(s)) return false;
+    if (/BREMS|BRAK|AKTIV|ACTIVE/.test(s)) return true;
+    return /^\d+$/.test(s) ? brakeOf(Number(s)) : null;
+}
+
 /** Plays a pattern until stop(), maxRunMs or the BDC refusing. onFlash(lamp, ms), onEnd(why | null). */
 function Strober(link, log) {
     this.link = link;
@@ -96,7 +110,16 @@ function Strober(link, log) {
     this._gen = 0;
     this._loop = Promise.resolve();
     this._wake = null;
+    this.hold = false;              // brake pedal pressed: no flashes, the car's brake lights show
 }
+
+/** Hold (brake pressed) or resume; the loop reacts at once. */
+Strober.prototype.setHold = function (on) {
+    on = !!on;
+    if (this.hold === on) return;
+    this.hold = on;
+    if (this._wake) this._wake();
+};
 
 Strober.prototype.start = function (pattern, speed) {
     this.pattern = pattern;
@@ -127,7 +150,7 @@ Strober.prototype._sleep = function (ms) {
 Strober.prototype._run = async function (gen) {
     var self = this, L = this.link;
     var live = function () { return gen === self._gen; };
-    var t0 = Date.now(), i = 0, last = null, misses = 0, why = null, opened = false;
+    var t0 = Date.now(), i = 0, last = null, misses = 0, why = null, opened = false, lastTp = 0;
     try {
         if (!live()) return;
         L.wake(BDC);
@@ -136,12 +159,20 @@ Strober.prototype._run = async function (gen) {
         opened = true;
         while (live()) {
             if (this.maxRunMs && Date.now() - t0 >= this.maxRunMs) { why = 'max run time reached'; break; }
+            if (this.hold) {
+                // nothing is sent but TesterPresent (keeps the session through a long stop); the last
+                // flash goes out by itself within its on time (<= 500 ms), so the brake function is
+                // never written while the pedal is down
+                if (Date.now() - lastTp >= 2000) { lastTp = Date.now(); await L.ask(BDC, 0x3E, [0x00]).catch(noop); }
+                if (live() && this.hold) await this._sleep(250);
+                continue;
+            }
             var p = this.pattern, tm = timing(p, this.speed), at = Date.now();
             var lamp = stepAt(p, i++, last);
             if (lamp) {
                 var r = await L.lightFn(BDC, FN[lamp], tm.ticks);
                 if (r === true) {
-                    misses = 0; last = lamp;
+                    misses = 0; last = lamp; lastTp = Date.now();
                     if (live() && this.onFlash) this.onFlash(lamp, tm.on);
                 } else if (r !== null || ++misses >= 3) {
                     why = r === null ? 'BDC stopped answering' : 'BDC refused the light function (' + r + ')';
@@ -149,7 +180,7 @@ Strober.prototype._run = async function (gen) {
                 }
             }
             var left = tm.step - (Date.now() - at);
-            if (left > 0 && live()) await this._sleep(left);
+            if (left > 0 && live() && !this.hold) await this._sleep(left);
         }
     } catch (e) {
         why = String(e && e.message || e);
@@ -224,5 +255,7 @@ module.exports = {
     lampsOf: lampsOf,
     stepAt: stepAt,
     Strober: Strober,
+    BRAKE_SIGNAL: BRAKE_SIGNAL,
+    brakeOf: brakeOf,
     Outputs: Outputs,
 };

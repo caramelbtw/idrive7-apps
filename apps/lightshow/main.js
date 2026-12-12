@@ -167,6 +167,34 @@ mgu.run({
             setTimeout(changed, ms + 5);
         }
         strober.onFlash = flash;
+
+        /* ---- brake pedal: pressed = the strobe holds and the car's brake lights show ---- */
+        var brake = { on: false, raw: null, known: false, sub: null }, brakeSeen = [];
+        function setBrake(on) {
+            if (brake.on === on) return;
+            brake.on = on;
+            strober.setHold(on);
+            if (on) lit = {};
+            log.info('brake pedal ' + (on ? 'pressed' : 'released') + (strober.running ? (on ? ': strobe holds' : ': strobe resumes') : ''));
+            changed();
+        }
+        if (ctx.signals && ctx.signals.watch) {
+            var handlers = {};
+            handlers[S.BRAKE_SIGNAL.field] = function (v) {
+                var raw = v && v[S.BRAKE_SIGNAL.member];
+                if (raw === undefined || raw === null) return;
+                if (brakeSeen.length < 12 && brakeSeen.indexOf(String(raw)) < 0) { brakeSeen.push(String(raw)); log.info('brake signal: ' + JSON.stringify(raw)); }
+                var b = S.brakeOf(raw);
+                brake.raw = raw; brake.known = b !== null;
+                setBrake(b === true);
+                changed();
+            };
+            ctx.signals.watch(S.BRAKE_SIGNAL.iface, '1', handlers, log).then(function (sub) {
+                brake.sub = sub;
+                if (sub && sub.error) log.warn('brake signal: ' + sub.error);
+                changed();
+            }).catch(function (e) { log.warn('brake signal: ' + e); });
+        }
         strober.onEnd = function (why) {
             lit = {};
             if (why) note = 'Stopped: ' + why;
@@ -278,6 +306,7 @@ mgu.run({
             button(cv, t, x + 196, y, 64, 44, '>', pageNo < pages - 1 ? 'ghost' : 'off', 22, function () { go(pageNo + 1); });
         }
         function statusText(t) {
+            if (brake.on && strober.running) return { s: 'Brake pedal pressed - strobe paused', c: t.warn };
             if (note) return { s: note, c: /^Stopped:|refused|not/i.test(note) ? t.warn : t.dim };
             return { s: diagLine, c: phase === 'error' ? t.crit : t.dim };
         }
@@ -335,10 +364,11 @@ mgu.run({
             var used = S.lampsOf(pat), lw = 133, lg = 8;
             var lx0 = X0 + (XW - (S.LAMPS.length * lw + (S.LAMPS.length - 1) * lg)) / 2;
             S.LAMPS.forEach(function (l, j) {
-                var x = lx0 + j * (lw + lg), y = 450, on = lit[l] > now, inPat = used.indexOf(l) >= 0;
-                if (on) cv.strokeRoundRect(x - 3, y - 3, lw + 6, 56, 12, 3, withAlpha(A, 0.45));
-                cv.roundRect(x, y, lw, 50, 9, on ? A : inPat ? withAlpha(t.text, 0.1) : withAlpha(t.text, 0.035));
-                cv.text(S.LAMP_LABEL[l], x + lw / 2, y + 31, 16, on ? contrastOn(A) : inPat ? t.text : withAlpha(t.dim, 0.5),
+                var x = lx0 + j * (lw + lg), y = 450, held = l === 'brake' && brake.on, on = held || lit[l] > now, inPat = used.indexOf(l) >= 0;
+                var lc = held ? t.crit : A;     // the car's own brake lights, while the pedal is down
+                if (on) cv.strokeRoundRect(x - 3, y - 3, lw + 6, 56, 12, 3, withAlpha(lc, 0.45));
+                cv.roundRect(x, y, lw, 50, 9, on ? lc : inPat ? withAlpha(t.text, 0.1) : withAlpha(t.text, 0.035));
+                cv.text(S.LAMP_LABEL[l], x + lw / 2, y + 31, 16, on ? contrastOn(lc) : inPat ? t.text : withAlpha(t.dim, 0.5),
                     { align: 'center', font: 'bold', spacing: 0.5 });
             });
 
@@ -421,19 +451,24 @@ mgu.run({
             }
             label(cv, t, 'CONNECTION', X0, 74);
             var conn = phase === 'ready' ? ['Connected', '#2fd27a'] : phase === 'error' ? ['No link', t.crit] : ['Reading...', t.dim];
-            row('Status', conn[0], 114, conn[1]);
-            row('Body controller', variant ? variant.name + ' (' + bdcId + ')' : bdcId ? 'Unknown (' + bdcId + ')' : '-', 154);
-            row('Light functions', fnOk === null ? '-' : fnOk ? 'Ready (D542)' : 'Not answered', 194, fnOk === false ? t.warn : null);
-            row('Outputs', outputsRead ? allOutputs.length + ' (' + ioDid + ')' : '-', 234);
+            row('Status', conn[0], 110, conn[1]);
+            row('Body controller', variant ? variant.name + ' (' + bdcId + ')' : bdcId ? 'Unknown (' + bdcId + ')' : '-', 146);
+            row('Light functions', fnOk === null ? '-' : fnOk ? 'Ready (D542)' : 'Not answered', 182, fnOk === false ? t.warn : null);
+            row('Outputs', outputsRead ? allOutputs.length + ' (' + ioDid + ')' : '-', 218);
 
-            label(cv, t, 'SAFETY', X0, 282);
-            row('Guards', guardsOff() ? 'DISABLED' : 'Enabled', 322, guardsOff() ? t.crit : '#2fd27a');
-            row('Max run', maxRunMs() ? maxRunMs() / 1000 + ' s' : 'No limit', 362);
+            label(cv, t, 'SAFETY', X0, 262);
+            row('Guards', guardsOff() ? 'DISABLED' : 'Enabled', 298, guardsOff() ? t.crit : '#2fd27a');
+            row('Max run', maxRunMs() ? maxRunMs() / 1000 + ' s' : 'No limit', 334);
+            var bk = brake.raw === null
+                ? [brake.sub && brake.sub.error ? 'No signal - override off' : 'Waiting for signal', t.warn]
+                : !brake.known ? ['Unknown value ' + JSON.stringify(brake.raw), t.warn]
+                : [(brake.on ? 'Pressed' : 'Released') + ' - override on', brake.on ? t.crit : '#2fd27a'];
+            row('Brake pedal', bk[0], 370, bk[1]);
 
-            label(cv, t, 'MANUAL', X0, 410);
+            label(cv, t, 'MANUAL', X0, 414);
             var inter = settings.get('include_interior') === 'yes';
-            row('Interior outputs', inter ? 'Shown' : 'Hidden', 452);
-            button(cv, t, X0 + 536, 424, 184, 44, inter ? 'HIDE' : 'SHOW', 'ghost', 17, function () {
+            row('Interior outputs', inter ? 'Shown' : 'Hidden', 456);
+            button(cv, t, X0 + 536, 428, 184, 44, inter ? 'HIDE' : 'SHOW', 'ghost', 17, function () {
                 settings.set('include_interior', inter ? 'no' : 'yes'); manualPage = 0; namesPage = 0; changed();
             });
 
@@ -522,7 +557,7 @@ mgu.run({
             taps = [];
             [drawStrobe, drawManual, drawCustom, drawSetup][page](cv, t);
             var badges = [];
-            if (strober.running) badges.push({ text: 'PLAYING', color: 'accent2' });
+            if (strober.running) badges.push(brake.on ? { text: 'BRAKE', color: 'crit' } : { text: 'PLAYING', color: 'accent2' });
             if (previewing) badges.push({ text: 'PREVIEW', color: 'warn' });
             if (outputs.session) badges.push({ text: 'MANUAL', color: 'accent2' });
             drawGear(cv, t);

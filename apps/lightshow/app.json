@@ -2,7 +2,7 @@
   "id": "lightshow",
   "title": "LightShow",
   "description": "BMW exterior light show sequencer for iDrive 7 / iDrive 8",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "vendor": "custom",
   "loggingId": "OAA7",
   "iconGlyph": "lightshow",
@@ -13,6 +13,10 @@
       "_instances": "SystemFunctionsInternalTasuInst1",
       "_methods": ["sendTasuRequest"],
       "_broadcasts": ["sendTasuResponse"]
+    },
+    "de.bmw.chassis.VehicleStabilizationManagement": {
+      "StabilizationManagement": "rs",
+      "_optional": "brake pedal override"
     }
   },
   "screens": [
