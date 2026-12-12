@@ -5,7 +5,7 @@
  *   Strobe   patterns flashed with the BDC's own timed lamp functions
  *   Manual   switch single BDC outputs on and off
  *   Custom   saved sets of Manual outputs
- *   Setup    connection, theme, output names
+ *   Setup    (gear, top right) connection, theme, output names
  */
 var mgu = require('./kit/mgu');
 var G = require('./kit/gauges');
@@ -18,7 +18,12 @@ var fs = require('fs');
 var path = require('path');
 
 var W = 1600, H = 520;
-var TABS = ['Strobe', 'Manual', 'Custom', 'Setup'];
+var TABS = ['Strobe', 'Manual', 'Custom'];
+var SETUP = 3;
+// the settings gear, top right of the page (the HMI font has no gear glyph: drawn)
+var GEAR = { x: 1536, y: 44, s: 40 };
+// right-aligned page text ends left of the gear
+var XR = GEAR.x - 16;
 var THEME_IDS = ['m_red', 'm_tricolour', 'ice', 'amber'];
 var THEME_NAMES = { m_red: 'M Red', m_tricolour: 'M Tricolour', ice: 'Ice White', amber: 'Night Amber' };
 // the head unit's transport answers about one request every 200 ms: no step is faster than that on the car
@@ -62,7 +67,7 @@ mgu.run({
         var selected = 0, speed = 1.0;
         var previewing = false, previewTimer = null;
         var lit = {};                    // lamp -> lit until (ms)
-        var manualPage = 0, namesPage = 0;
+        var manualPage = 0, namesPage = 0, lastPage = 0;
         var selectedConfig = -1;
 
         var strober = new S.Strober(diagLink, log);
@@ -337,7 +342,7 @@ mgu.run({
                     { align: 'center', font: 'bold', spacing: 0.5 });
             });
 
-            if (guardsOff()) cv.text('GUARDS OFF', rx + rw, 74, 15, t.crit, { align: 'right', font: 'bold', spacing: 1.5 });
+            if (guardsOff()) cv.text('GUARDS OFF', XR, 74, 15, t.crit, { align: 'right', font: 'bold', spacing: 1.5 });
         }
 
         /* ---- Manual page ---- */
@@ -350,7 +355,7 @@ mgu.run({
                     800, 260, 24, t.dim, { align: 'center' });
                 return;
             }
-            label(cv, t, list.length + ' OUTPUTS  -  TAP TO SWITCH', X0 + XW, 74, 'right');
+            label(cv, t, list.length + ' OUTPUTS  -  TAP TO SWITCH', XR, 74, 'right');
             var pages = Math.ceil(list.length / PER_MANUAL);
             manualPage = Math.min(manualPage, pages - 1);
             var cw = 182, ch = 78, gx = 13, gy = 12;
@@ -372,7 +377,7 @@ mgu.run({
         function drawCustom(cv, t) {
             var A = accentOf(t), on = outputs.active();
             label(cv, t, 'SAVED SETS', X0, 74);
-            label(cv, t, 'SWITCH LIGHTS ON IN MANUAL, THEN SAVE THEM HERE', X0 + XW, 74, 'right');
+            label(cv, t, 'SWITCH LIGHTS ON IN MANUAL, THEN SAVE THEM HERE', XR, 74, 'right');
             if (!customConfigs.length) {
                 cv.text('No saved sets yet', 800, 240, 26, t.dim, { align: 'center' });
             }
@@ -489,6 +494,25 @@ mgu.run({
             });
         }
 
+        function drawGear(cv, t) {
+            var A = accentOf(t), on = page === SETUP, g = GEAR, cx = g.x + g.s / 2, cy = g.y + g.s / 2, r = 13;
+            cv.roundRect(g.x, g.y, g.s, g.s, 9, on ? withAlpha(A, 0.22) : withAlpha(t.text, 0.09));
+            if (on) cv.strokeRoundRect(g.x, g.y, g.s, g.s, 9, 2, A);
+            var c = on ? A : t.text;
+            for (var k = 0; k < 8; k++) {
+                var a = k * Math.PI / 4, dx = Math.cos(a), dy = Math.sin(a), px = -dy, py = dx;
+                var ri = r * 0.62, ro = r, wi = r * 0.24, wo = r * 0.17;
+                cv.quad([[cx + dx * ri + px * wi, cy + dy * ri + py * wi], [cx + dx * ro + px * wo, cy + dy * ro + py * wo],
+                    [cx + dx * ro - px * wo, cy + dy * ro - py * wo], [cx + dx * ri - px * wi, cy + dy * ri - py * wi]], c);
+            }
+            cv.arc(cx, cy, r * 0.3, r * 0.74, 0, 360, c);
+            tap(g.x - 8, g.y - 4, g.s + 16, g.s + 4, function () {
+                stopPreview();
+                if (page === SETUP) { page = lastPage; } else { lastPage = page; page = SETUP; }
+                taps = []; note = ''; changed();
+            });
+        }
+
         /* ---- render ---- */
         var drawn = -1;
         async function render(force) {
@@ -501,7 +525,8 @@ mgu.run({
             if (strober.running) badges.push({ text: 'PLAYING', color: 'accent2' });
             if (previewing) badges.push({ text: 'PREVIEW', color: 'warn' });
             if (outputs.session) badges.push({ text: 'MANUAL', color: 'accent2' });
-            G.frame(cv, t, TABS, page, badges);
+            drawGear(cv, t);
+            G.frame(cv, t, TABS, page === SETUP ? -1 : page, badges);
             await ui.image('MAIN_GFX', cv);
         }
 

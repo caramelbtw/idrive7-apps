@@ -9,7 +9,7 @@ BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 /
 | **Strobe** | Pick a pattern and speed, then Play. The lamp strip lights up as each flash is acknowledged. Preview runs the pattern on screen only. |
 | **Manual** | Switch single BDC outputs on and off; Restore All hands them back to the car. |
 | **Custom** | Save the outputs switched on in Manual as a set and switch them on again later. |
-| **Setup** | Connection, safety guards, theme, interior outputs on Manual, output names. |
+| **Setup** (gear, top right) | Connection, safety guards, theme, interior outputs on Manual, output names. |
 
 ## Patterns
 
