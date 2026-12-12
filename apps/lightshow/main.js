@@ -252,6 +252,7 @@ mgu.run({
             if (sequencer._timer) { clearTimeout(sequencer._timer); sequencer._timer = null; }
             sequencer._controlled = {};
             changed();
+            link().abort();
             try { await link().ioRestore(S.ECU_BDC, ioDid); } catch (e) {}
             try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
             diagLine = 'stopped'; changed();
@@ -325,6 +326,7 @@ mgu.run({
             sequencer._stopTP();
             sequencer._controlled = {};
             changed();
+            link().abort();
             try { await link().ioRestore(S.ECU_BDC, ioDid); } catch (e) {}
             try { await link().ask(0x40, 0x10, [0x01]); } catch (e) {}
             diagLine = 'restored'; changed();

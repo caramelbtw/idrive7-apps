@@ -181,6 +181,11 @@ class CoderLink {
         return ((r[3] << 16) | (r[4] << 8) | r[5]).toString(16).toUpperCase().padStart(6, '0');
     }
 
+    abort() {
+        this.chain = Promise.resolve();
+        this.next = 0;
+    }
+
     queue(run) {
         var p = this.chain.then(run, run);
         this.chain = p.catch(function () {});
