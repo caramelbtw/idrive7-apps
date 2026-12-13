@@ -108,10 +108,30 @@ mgu.run({
 
         /* ---- guards ---- */
         function guardsOff() { return settings.get('guards_off') === 'yes'; }
-        function maxRunMs() {
-            if (guardsOff()) return 0;
+        // Max run: 30 / 60 / 120 s, and 240 / 480 s only with the guards off
+        var MAX_RUNS = [30, 60, 120, 240, 480], GUARDED_MAX = 120;
+        function maxRunS() {
             var v = parseInt(settings.get('max_run') || '30', 10);
-            return v > 0 ? v * 1000 : 0;
+            if (!(v > 0)) v = guardsOff() ? 480 : GUARDED_MAX;          // old "No limit"
+            v = MAX_RUNS.filter(function (m) { return m >= v; })[0] || 480;   // old 15 s -> 30 s
+            return guardsOff() ? v : Math.min(v, GUARDED_MAX);
+        }
+        function maxRunMs() { return maxRunS() * 1000; }
+        function setMaxRun(v) {
+            if (v > GUARDED_MAX && !guardsOff()) { note = v + ' s needs the safety guards off'; changed(); return; }
+            settings.set('max_run', String(v));
+            strober.maxRunMs = v * 1000;
+            note = ''; changed();
+        }
+        // - / + on Setup, from the value at the time of the tap (taps can come faster than frames)
+        function stepMaxRun(dir) {
+            var i = MAX_RUNS.indexOf(maxRunS()) + dir;
+            if (i >= 0 && i < MAX_RUNS.length) setMaxRun(MAX_RUNS[i]);
+        }
+        // guards back on with 240 / 480 s saved: the setting drops to 120 s
+        function clampMaxRun() {
+            if (!guardsOff() && parseInt(settings.get('max_run') || '30', 10) > GUARDED_MAX) settings.set('max_run', String(GUARDED_MAX));
+            if (strober.running) strober.maxRunMs = maxRunMs();
         }
 
         /* ---- reading the car: reads only, nothing is switched ---- */
@@ -457,8 +477,17 @@ mgu.run({
             row('Outputs', outputsRead ? allOutputs.length + ' (' + ioDid + ')' : '-', 218);
 
             label(cv, t, 'SAFETY', X0, 262);
+            if (note) cv.text(fit(cv, note, 16, 520), X0 + 732, 262, 16, t.warn, { align: 'right' });
             row('Guards', guardsOff() ? 'DISABLED' : 'Enabled', 298, guardsOff() ? t.crit : '#2fd27a');
-            row('Max run', maxRunMs() ? maxRunMs() / 1000 + ' s' : 'No limit', 334);
+            cv.text('Max run', X0, 334, 19, t.dim);
+            var cur = maxRunS(), ci = MAX_RUNS.indexOf(cur);
+            var canDown = ci > 0, canUp = ci < MAX_RUNS.length - 1 && (guardsOff() || MAX_RUNS[ci + 1] <= GUARDED_MAX);
+            var sx = X0 + 280;
+            button(cv, t, sx, 310, 52, 36, '-', canDown ? 'ghost' : 'off', 24, function () { stepMaxRun(-1); });
+            cv.text(cur + ' s', sx + 52 + 60, 334, 19, cur > GUARDED_MAX ? t.crit : t.text, { align: 'center', font: 'bold' });
+            // + greyed at 120 s with the guards on; a tap there says why
+            button(cv, t, sx + 172, 310, 52, 36, '+', canUp ? 'ghost' : 'off', 24, function () { stepMaxRun(1); });
+            if (!canUp && ci < MAX_RUNS.length - 1) tap(sx + 172, 310, 52, 36, function () { stepMaxRun(1); });
             var bk = brake.raw === null
                 ? [brake.sub && brake.sub.error ? 'No signal - override off' : 'Waiting for signal', t.warn]
                 : !brake.known ? ['Unknown value ' + JSON.stringify(brake.raw), t.warn]
@@ -586,7 +615,8 @@ mgu.run({
         });
         ui.onClick('BTN_STOP', stopAll);
         ctx.onLayout(changed);
-        settings.onChange(changed);
+        settings.onChange(function () { clampMaxRun(); changed(); });
+        clampMaxRun();
 
         loop = ctx.loop('MAIN', 4, function () { return render(false); });
         var redraw = function () { changed(); setTimeout(changed, 600); };

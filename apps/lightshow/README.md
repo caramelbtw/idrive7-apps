@@ -36,6 +36,12 @@ diagnostic traffic). While the pedal is down only TesterPresent is sent, to keep
 Setup shows the pedal state; "No signal" means this car's head unit doesn't offer it and the
 override is off. The time held counts toward Max run.
 
+## Max run
+
+Every run stops by itself after the Max run time, picked on Setup (or in the HMI settings):
+30, 60 or 120 s with the - / + buttons, and 240 or 480 s only with the safety guards disabled. Turning the guards back
+on drops a longer setting to 120 s.
+
 ## How it works
 
 ### Strobe (light functions)
