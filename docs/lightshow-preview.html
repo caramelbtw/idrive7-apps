@@ -274,7 +274,7 @@ function setupPage(T, A) {
   txt(cur + ' s', 356, 334, 19, cur > GUARDED_MAX ? CRIT : '#fff', 'font-weight:600;width:120px;text-align:center');
   btn(476, 310, 52, 36, '+', canUp ? 'ghost' : 'off', 24, () => setMaxRun(MAX_RUNS[MAX_RUNS.indexOf(maxRunS()) + 1]));
   if (!canUp && ci < MAX_RUNS.length - 1) region(476, 310, 52, 36, () => setMaxRun(MAX_RUNS[ci + 1]));
-  row('Brake pedal', (brake ? 'Pressed' : 'Released') + ' - override on', 370, brake ? CRIT : OK);
+  row('Brake pedal', brake ? 'Pressed - override on' : 'Released - override off', 370, brake ? CRIT : OK);
   lab('MANUAL', 24, 414);
   row('Interior outputs', interior ? 'Shown' : 'Hidden', 456);
   btn(560, 428, 184, 44, interior ? 'HIDE' : 'SHOW', 'ghost', 17, () => { interior = !interior; namesPage = 0; draw(); });

@@ -502,7 +502,7 @@ mgu.run({
             var bk = brake.raw === null
                 ? [brake.sub && brake.sub.error ? 'No signal - override off' : 'Waiting for signal', t.warn]
                 : !brake.known ? ['Unknown value ' + JSON.stringify(brake.raw), t.warn]
-                : [(brake.on ? 'Pressed' : 'Released') + ' - override on', brake.on ? t.crit : '#2fd27a'];
+                : [brake.on ? 'Pressed - override on' : 'Released - override off', brake.on ? t.crit : '#2fd27a'];
             row('Brake pedal', bk[0], 370, bk[1]);
 
             label(cv, t, 'MANUAL', X0, 414);
