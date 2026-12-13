@@ -69,6 +69,7 @@ mgu.run({
         var lit = {};                    // lamp -> lit until (ms)
         var manualPage = 0, namesPage = 0, lastPage = 0;
         var selectedConfig = -1;
+        var guardTap = 0;              // first tap of a double tap on the guards value
 
         var strober = new S.Strober(diagLink, log);
         var outputs = new S.Outputs(diagLink, log);
@@ -479,6 +480,16 @@ mgu.run({
             label(cv, t, 'SAFETY', X0, 262);
             if (note) cv.text(fit(cv, note, 16, 520), X0 + 732, 262, 16, t.warn, { align: 'right' });
             row('Guards', guardsOff() ? 'DISABLED' : 'Enabled', 298, guardsOff() ? t.crit : '#2fd27a');
+            // no switch for the guards anywhere: a double tap on ENABLED / DISABLED flips them
+            tap(X0 + 270, 276, 170, 32, function () {
+                var now = Date.now();
+                if (now - guardTap < 600) {
+                    guardTap = 0;
+                    settings.set('guards_off', guardsOff() ? 'no' : 'yes');
+                    log.info('safety guards ' + (guardsOff() ? 'disabled' : 'enabled'));
+                    clampMaxRun(); note = ''; changed();
+                } else guardTap = now;
+            });
             cv.text('Max run', X0, 334, 19, t.dim);
             var cur = maxRunS(), ci = MAX_RUNS.indexOf(cur);
             var canDown = ci > 0, canUp = ci < MAX_RUNS.length - 1 && (guardsOff() || MAX_RUNS[ci + 1] <= GUARDED_MAX);

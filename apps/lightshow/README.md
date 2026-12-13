@@ -42,6 +42,9 @@ Every run stops by itself after the Max run time, picked on Setup (or in the HMI
 30, 60 or 120 s with the - / + buttons, and 240 or 480 s only with the safety guards disabled. Turning the guards back
 on drops a longer setting to 120 s.
 
+There is no switch for the safety guards: double-tap the Enabled / Disabled value next to
+Guards on Setup to flip them.
+
 ## How it works
 
 ### Strobe (light functions)
