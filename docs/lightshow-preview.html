@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LightShow preview</title>
+<style>
+:root { color-scheme: dark; }
+body { margin: 0; background: #0d0f12; color: #e8eaee; font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 24px max(16px, env(safe-area-inset-left, 0px)) 40px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+p.sub { margin: 0 0 16px; color: #8e9199; font-size: 14px; line-height: 1.5; }
+#wrap { width: 100%; aspect-ratio: 1600 / 520; position: relative; overflow: hidden; border-radius: 14px; background: #04060a; box-shadow: 0 0 0 1px #23262c; }
+#st { width: 1600px; height: 520px; transform-origin: 0 0; position: absolute; left: 0; top: 0; color: #fff; }
+#st * { box-sizing: border-box; }
+.b { position: absolute; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 600; user-select: none; }
+.l { position: absolute; font-size: 15px; letter-spacing: 1.5px; font-weight: 600; }
+.t { position: absolute; white-space: nowrap; }
+.bar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin-top: 14px; font-size: 13px; color: #8e9199; }
+.bar b { color: #e8eaee; font-weight: 600; }
+#pedal { font: inherit; font-size: 14px; font-weight: 600; color: #fff; background: #3a1214; border: 1px solid #ff1f1f; border-radius: 10px; padding: 10px 18px; cursor: pointer; user-select: none; touch-action: none; }
+#pedal.on { background: #ff1f1f; }
+.note { margin-top: 18px; font-size: 13px; color: #8e9199; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main>
+<h1>LightShow, interactive preview</h1>
+<p class="sub">The app at 1600 x 520, as on the head unit. The car is simulated: each light command takes about 200 ms, as over the real diagnostic link, and each lamp stays lit for its flash time.</p>
+<div id="wrap"><div id="st"></div></div>
+<div class="bar">
+  <button id="pedal" type="button">Hold: brake pedal</button>
+  <span>Last flash on: <b id="mOn">-</b></span>
+  <span>Longest on: <b id="mMax">-</b></span>
+  <span>Longest dark gap: <b id="mDark">-</b></span>
+  <span>Run time: <b id="mRun">-</b></span>
+</div>
+<p class="note">Try: pick a pattern and press PLAY, change the speed or pattern while it plays, hold the brake pedal button, then STOP. The gear (top right) opens Setup: Max run uses - / +, and a double tap on Enabled / Disabled next to Guards switches the safety guards (240 and 480 s need them off). Rename cycles through a few names here; on the car it opens a list.</p>
+</main>
+<script>
+const TH = {
+  m_red: { n: 'M Red', bg: '#050506', a: '#ff5a5f', sel: '#e1001a' },
+  m_tricolour: { n: 'M Tricolour', bg: '#04060a', a: '#81c4ff', sel: '#ef2b2d' },
+  ice: { n: 'Ice White', bg: '#050607', a: '#ffffff', sel: '#e9f2ff' },
+  amber: { n: 'Night Amber', bg: '#060504', a: '#ffc65c', sel: '#ff9d00' },
+};
+const DIM = '#8e9199', WARN = '#ffb020', CRIT = '#ff1f1f', OK = '#2fd27a';
+const LAMPS = ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR', 'brake', 'reverse', 'rearFog'];
+const LL = { parkL: 'PARK L', indL: 'TURN L', cornL: 'CORNER L', high: 'HIGH', fog: 'FOG', cornR: 'CORNER R', indR: 'TURN R', parkR: 'PARK R', brake: 'BRAKE', reverse: 'REVERSE', rearFog: 'REAR FOG' };
+const PATS = [
+  ['Lightning', 'Rapid high beam strobe', 60, 120, ['high']],
+  ['Pursuit', 'High beam bursts of four', 60, 120, ['high', 'high', 'high', 'high', null]],
+  ['Crossfire', 'Corner lights left / right', 100, 180, ['cornL', 'cornR']],
+  ['Ping-Pong', 'Turn signals left / right', 120, 200, ['indL', 'indR']],
+  ['Thunder', 'High beam, then fog lights', 80, 160, ['high', 'fog']],
+  ['Afterburner', 'Brake, reverse, rear fog', 100, 180, ['brake', 'reverse', 'rearFog']],
+  ['Orbit', 'Every lamp around the car', 120, 160, ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR', 'reverse', 'brake', 'rearFog']],
+  ['Chaos', 'A random lamp every step', 90, 160, 'random'],
+];
+const SPEEDS = [['2x', 0.5], ['1.5x', 0.67], ['1x', 1], ['0.75x', 1.33], ['0.5x', 2]];
+const MAX_RUNS = [30, 60, 120, 240, 480], GUARDED_MAX = 120;
+const NAMES = { 1: 'Low L', 2: 'Low R', 3: 'DRL L', 4: 'DRL R', 5: 'Side Mkr L', 6: 'Side Mkr R', 7: 'High L', 8: 'High R' };
+const RENAMES = ['Park L', 'Park R', 'Fog L', 'Fog R', 'Tail L', 'Tail R', 'Brake', 'Reverse', 'Plate'];
+const hx = (e) => e.toString(16).toUpperCase().padStart(2, '0');
+
+let page = 0, lastPage = 0, theme = 'm_tricolour', sel = 0, speed = 1, playing = false, previewing = false;
+let lit = {}, gen = 0, interior = false, manual = {}, sets = [], selSet = -1, note = '', custom = {}, namesPage = 0;
+let guardsOff = false, maxRun = 30, guardTap = 0, brake = false, runStart = 0;
+let stats = { max: 0, dark: 0, lastEnd: 0 };
+const nm = (e) => custom[e] || NAMES[e] || 'Output ' + hx(e);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const maxRunS = () => (guardsOff ? maxRun : Math.min(maxRun, GUARDED_MAX));
+
+function timing(p, k) {
+  const step = Math.min(500, Math.round(p[3] * k));
+  let on = Math.round(p[2] * k / 10) * 10;
+  on = Math.max(40, Math.min(on, 500, step - 20));
+  return { on, step };
+}
+const lampsOf = (p) => (p[4] === 'random' ? LAMPS : LAMPS.filter((l) => p[4].includes(l)));
+function stepAt(p, i, prev) {
+  if (p[4] !== 'random') return p[4][i % p[4].length];
+  let k; do { k = LAMPS[Math.floor(Math.random() * 11)]; } while (k === prev); return k;
+}
+function contrast(h) {
+  const c = h.slice(1), r = parseInt(c.substr(0, 2), 16) / 255, g = parseInt(c.substr(2, 2), 16) / 255, b = parseInt(c.substr(4, 2), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#000' : '#fff';
+}
+const wa = (h, a) => { const c = h.slice(1); return `rgba(${parseInt(c.substr(0, 2), 16)},${parseInt(c.substr(2, 2), 16)},${parseInt(c.substr(4, 2), 16)},${a})`; };
+const transport = () => sleep(150 + Math.random() * 100);
+
+function flash(l, ms, real) {
+  const now = performance.now();
+  if (real) {
+    if (stats.lastEnd) stats.dark = Math.max(stats.dark, now - stats.lastEnd);
+    stats.max = Math.max(stats.max, ms); stats.lastEnd = now + ms;
+    mOn.textContent = ms + ' ms'; mMax.textContent = Math.round(stats.max) + ' ms'; mDark.textContent = Math.round(stats.dark) + ' ms';
+  }
+  lit[l] = now + ms; draw(); setTimeout(draw, ms + 5);
+}
+async function run(g, preview) {
+  let i = 0, last = null;
+  if (!preview) await transport();                               // 10 03: extended session
+  while (g === gen) {
+    if (!preview && Date.now() - runStart >= maxRunS() * 1000) { note = 'Stopped: max run time reached'; stop(true); return; }
+    if (!preview && brake) { stats.lastEnd = 0; await sleep(100); continue; }   // held: only TesterPresent goes out
+    const p = PATS[sel], tm = timing(p, speed), at = performance.now(), lamp = stepAt(p, i++, last);
+    if (lamp) {
+      if (!preview) await transport();                           // 2E D542: the BDC lights it for tm.on
+      if (g !== gen) break;
+      if (preview || !brake) { last = lamp; flash(lamp, tm.on, !preview); }
+    }
+    const left = Math.max(tm.step, preview ? 200 : 0) - (performance.now() - at);
+    if (left > 0 && g === gen && !(brake && !preview)) await sleep(left);
+  }
+}
+function play() {
+  stopPreview(); manual = {}; playing = true; note = ''; runStart = Date.now();
+  stats = { max: 0, dark: 0, lastEnd: 0 };
+  run(++gen, false); draw();
+}
+function stop(keepNote) { playing = false; gen++; lit = {}; if (!keepNote) note = ''; draw(); }
+function preview() { if (playing) stop(); previewing = true; run(++gen, true); draw(); }
+function stopPreview() { if (!previewing) return; previewing = false; gen++; lit = {}; draw(); }
+function setBrake(on) { if (brake === on) return; brake = on; pedal.classList.toggle('on', on); if (on) lit = {}; draw(); }
+setInterval(() => { mRun.textContent = playing ? Math.floor((Date.now() - runStart) / 1000) + ' / ' + maxRunS() + ' s' : '-'; }, 250);
+
+const pedal = document.getElementById('pedal');
+pedal.addEventListener('pointerdown', (e) => { pedal.setPointerCapture(e.pointerId); setBrake(true); });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => pedal.addEventListener(ev, () => setBrake(false)));
+pedal.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setBrake(true); } });
+pedal.addEventListener('keyup', () => setBrake(false));
+
+const st = document.getElementById('st');
+function el(css, txt, click) {
+  const d = document.createElement('div'); d.style.cssText = css;
+  if (txt != null) d.textContent = txt;
+  if (click) { d.style.cursor = 'pointer'; d.onclick = (e) => { e.stopPropagation(); click(); }; }
+  st.appendChild(d); return d;
+}
+function btn(x, y, w, h, txt, style, size, click) {
+  const A = TH[theme].a;
+  const f = style === 'primary' ? A : style === 'danger' ? CRIT : style === 'warn' ? WARN : style === 'off' ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.09)';
+  const c = style === 'ghost' ? '#fff' : style === 'off' ? wa(DIM, 0.6) : contrast(f);
+  const d = el(`left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${f};color:${c};font-size:${size}px;letter-spacing:1px`, txt, style === 'off' ? null : click);
+  d.className = 'b'; return d;
+}
+function lab(t, x, y, right) { el(`top:${y - 14}px;color:${DIM};${right ? `right:${1600 - x}px` : `left:${x}px`}`, t).className = 'l'; }
+function txt(t, x, y, size, color, extra, click) { const d = el(`left:${x}px;top:${y - size}px;font-size:${size}px;color:${color};${extra || ''}`, t, click); d.className = 't'; return d; }
+function region(x, y, w, h, click) { el(`position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px`, null, click); }
+
+function drawGear(T) {
+  const on = page === 3, A = T.a;
+  const d = el(`position:absolute;left:1536px;top:44px;width:40px;height:40px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:${on ? wa(A, 0.22) : 'rgba(255,255,255,.09)'};${on ? `outline:2px solid ${A};outline-offset:-2px` : ''}`, null, () => {
+    stopPreview(); if (page === 3) page = lastPage; else { lastPage = page; page = 3; } note = ''; draw();
+  });
+  const c = on ? A : '#fff';
+  let teeth = '';
+  for (let k = 0; k < 8; k++) teeth += `<rect x="10.6" y="1.5" width="4.8" height="6" rx="1" transform="rotate(${k * 45} 13 13)" fill="${c}"/>`;
+  d.innerHTML = `<svg width="26" height="26" viewBox="0 0 26 26" aria-label="Setup">${teeth}<circle cx="13" cy="13" r="7.3" fill="none" stroke="${c}" stroke-width="5.6"/></svg>`;
+}
+
+function draw() {
+  const T = TH[theme], now = performance.now();
+  st.innerHTML = ''; st.style.background = T.bg;
+  el('position:absolute;left:0;top:0;width:1600px;height:36px;background:rgba(255,255,255,.07);border-bottom:1px solid rgba(255,255,255,.18)');
+  ['STROBE', 'MANUAL', 'CUSTOM'].forEach((n, i) => {
+    const on = i === page;
+    const d = el(`left:${16 + i * 150}px;top:0;width:150px;height:36px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:600;letter-spacing:1.5px;color:${on ? '#fff' : DIM};${on ? `border-bottom:4px solid ${T.sel};background:${wa(T.sel, 0.15)}` : ''}`, n, () => {
+      stopPreview(); if (i !== 0 && playing) stop(); page = i; note = ''; draw();
+    });
+    d.className = 't';
+  });
+  const badges = [];
+  if (playing) badges.push(brake ? ['BRAKE', CRIT] : ['PLAYING', T.a]);
+  if (previewing) badges.push(['PREVIEW', WARN]);
+  if (Object.keys(manual).length) badges.push(['MANUAL', T.a]);
+  badges.forEach((b, i) => {
+    el(`position:absolute;right:${16 + i * 120}px;top:6px;width:110px;height:24px;border-radius:5px;background:${wa(b[1], 0.2)};color:${b[1]};font-size:16px;font-weight:600;letter-spacing:1.5px;display:flex;align-items:center;justify-content:center`, b[0]);
+  });
+  drawGear(T);
+  [strobePage, manualPage, customPage, setupPage][page](T, T.a, now);
+}
+
+function strobePage(T, A, now) {
+  lab('PATTERNS', 24, 74);
+  PATS.forEach((p, i) => {
+    const x = 24 + (i % 4) * 258, y = 88 + Math.floor(i / 4) * 166, s = i === sel, act = s && playing;
+    el(`position:absolute;left:${x}px;top:${y}px;width:242px;height:150px;border-radius:12px;background:${act ? wa(A, 0.22) : s ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.045)'};${s ? `border:2px solid ${act ? A : wa(A, 0.55)}` : ''}`, null, () => { sel = i; draw(); });
+    txt(p[0], x + 20, y + 48, 30, act ? A : '#fff', 'font-weight:600;pointer-events:none');
+    txt(p[1], x + 20, y + 80, 17, DIM, 'pointer-events:none');
+    const u = lampsOf(p);
+    LAMPS.forEach((l, j) => el(`position:absolute;pointer-events:none;left:${x + 20 + j * 15 + (j >= 8 ? 8 : 0)}px;top:${y + 114}px;width:11px;height:11px;border-radius:3px;background:${u.includes(l) ? (act ? A : 'rgba(255,255,255,.7)') : 'rgba(255,255,255,.12)'}`));
+  });
+  btn(1056, 88, 340, 112, playing ? 'STOP' : 'PLAY', playing ? 'danger' : 'primary', 38, () => (playing ? stop() : play()));
+  btn(1412, 88, 164, 112, previewing ? 'END' : 'PREVIEW', previewing ? 'warn' : 'ghost', 20, () => (previewing ? stopPreview() : preview()));
+  lab('SPEED', 1056, 236);
+  SPEEDS.forEach((s, i) => { const cur = Math.abs(speed - s[1]) < 0.05; btn(1056 + i * 106, 248, 96, 62, s[0], cur ? 'primary' : 'ghost', 22, () => { speed = s[1]; draw(); }); });
+  const tm = timing(PATS[sel], speed);
+  [['FLASH ON', tm.on + ' ms'], ['STEP', (tm.step < 200 ? '~200' : tm.step) + ' ms']].forEach((s, i) => {
+    const bx = 1056 + i * 268;
+    el(`position:absolute;left:${bx}px;top:326px;width:252px;height:80px;border-radius:10px;background:rgba(255,255,255,.05)`);
+    lab(s[0], bx + 18, 352); txt(s[1], bx + 18, 390, 28, '#fff', 'font-weight:600');
+  });
+  lab('LAMPS', 24, 438);
+  const status = brake && playing ? ['Brake pedal pressed - strobe paused', WARN] : note ? [note, WARN] : ['BDC - ready', DIM];
+  txt(status[0], 1176, 438, 17, status[1], 'width:400px;text-align:right');
+  const u = lampsOf(PATS[sel]);
+  LAMPS.forEach((l, j) => {
+    const x = 28 + j * 141, held = l === 'brake' && brake, on = held || lit[l] > now, ip = u.includes(l), lc = held ? CRIT : A;
+    const d = el(`left:${x}px;top:450px;width:133px;height:50px;border-radius:9px;background:${on ? lc : ip ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.035)'};color:${on ? contrast(lc) : ip ? '#fff' : wa(DIM, 0.5)};font-size:16px;letter-spacing:.5px;${on ? `outline:3px solid ${wa(lc, 0.45)};outline-offset:3px` : ''}`, LL[l]);
+    d.className = 'b';
+  });
+  if (guardsOff) txt('GUARDS OFF', 1320, 80, 15, CRIT, 'font-weight:600;letter-spacing:1.5px;width:200px;text-align:right');
+}
+
+const outs = () => { const n = []; for (let e = 1; e <= (interior ? 30 : 20); e++) n.push(e); return n; };
+function manualPage(T, A) {
+  lab('OUTPUTS', 24, 74);
+  const list = outs();
+  lab(list.length + ' OUTPUTS  -  TAP TO SWITCH', 1520, 74, true);
+  list.slice(0, 32).forEach((e, i) => {
+    const x = 26 + (i % 8) * 195, y = 88 + Math.floor(i / 8) * 90, on = manual[e];
+    const d = btn(x, y, 182, 78, '', on ? 'primary' : 'ghost', 21, () => { if (playing) stop(); stopPreview(); if (on) delete manual[e]; else manual[e] = 1; draw(); });
+    d.style.flexDirection = 'column';
+    const a = document.createElement('div'); a.style.fontSize = '21px'; a.textContent = nm(e);
+    const b = document.createElement('div'); b.style.cssText = 'font-size:15px;opacity:.6;font-weight:400'; b.textContent = hx(e);
+    d.append(a, b);
+  });
+  const act = Object.keys(manual).length;
+  btn(24, 452, 260, 48, 'RESTORE ALL', act ? 'danger' : 'off', 19, () => { manual = {}; draw(); });
+  txt(act ? act + ' on' : 'BDC - ready', 308, 482, 17, DIM);
+}
+function customPage(T, A) {
+  lab('SAVED SETS', 24, 74);
+  lab('SWITCH LIGHTS ON IN MANUAL, THEN SAVE THEM HERE', 1520, 74, true);
+  if (!sets.length) txt('No saved sets yet', 800, 240, 26, DIM, 'transform:translateX(-50%)');
+  sets.forEach((s, i) => {
+    const x = 24 + (i % 4) * 392, y = 88 + Math.floor(i / 4) * 176, se = i === selSet;
+    el(`position:absolute;left:${x}px;top:${y}px;width:376px;height:160px;border-radius:12px;background:${se ? wa(A, 0.18) : 'rgba(255,255,255,.05)'};${se ? `border:2px solid ${A}` : ''}`, null, () => { selSet = i; draw(); });
+    txt(s.name, x + 20, y + 50, 28, se ? A : '#fff', 'font-weight:600;pointer-events:none');
+    txt(s.e.map(nm).join(', '), x + 20, y + 86, 17, DIM, 'width:336px;overflow:hidden;text-overflow:ellipsis;pointer-events:none');
+    txt(s.e.length + ' lights', x + 20, y + 136, 15, DIM, 'pointer-events:none');
+  });
+  const on = Object.keys(manual).map(Number), act = on.length;
+  btn(24, 452, 260, 48, 'SAVE CURRENT', act && sets.length < 8 ? 'primary' : 'off', 19, () => { sets.push({ name: 'Set ' + (sets.length + 1), e: on }); selSet = sets.length - 1; draw(); });
+  btn(300, 452, 220, 48, 'ACTIVATE', selSet >= 0 ? 'primary' : 'off', 19, () => { if (playing) stop(); sets[selSet].e.forEach((e) => { manual[e] = 1; }); draw(); });
+  btn(536, 452, 180, 48, 'DELETE', selSet >= 0 ? 'ghost' : 'off', 19, () => { sets.splice(selSet, 1); selSet = -1; draw(); });
+  btn(1316, 452, 260, 48, 'RESTORE ALL', act ? 'danger' : 'off', 19, () => { manual = {}; draw(); });
+}
+function setMaxRun(v) {
+  if (v > GUARDED_MAX && !guardsOff) { note = v + ' s needs the safety guards off'; draw(); return; }
+  maxRun = v; note = ''; draw();
+}
+function setupPage(T, A) {
+  const row = (k, v, y, c) => { txt(k, 24, y, 19, DIM); txt(v, 304, y, 19, c || '#fff', 'font-weight:600'); };
+  lab('CONNECTION', 24, 74);
+  row('Status', 'Connected', 110, OK); row('Body controller', 'BDC (0F19C0)', 146); row('Light functions', 'Ready (D542)', 182); row('Outputs', '30 (4501)', 218);
+  lab('SAFETY', 24, 262);
+  if (note) txt(note, 236, 262, 16, WARN, 'width:520px;text-align:right');
+  row('Guards', guardsOff ? 'DISABLED' : 'Enabled', 298, guardsOff ? CRIT : OK);
+  region(294, 276, 170, 32, () => {
+    const now = Date.now();
+    if (now - guardTap < 600) {
+      guardTap = 0; guardsOff = !guardsOff;
+      if (!guardsOff && maxRun > GUARDED_MAX) maxRun = GUARDED_MAX;
+      note = ''; draw();
+    } else guardTap = now;
+  });
+  txt('Max run', 24, 334, 19, DIM);
+  const cur = maxRunS(), ci = MAX_RUNS.indexOf(cur);
+  const canUp = ci < MAX_RUNS.length - 1 && (guardsOff || MAX_RUNS[ci + 1] <= GUARDED_MAX);
+  btn(304, 310, 52, 36, '-', ci > 0 ? 'ghost' : 'off', 24, () => setMaxRun(MAX_RUNS[MAX_RUNS.indexOf(maxRunS()) - 1]));
+  txt(cur + ' s', 356, 334, 19, cur > GUARDED_MAX ? CRIT : '#fff', 'font-weight:600;width:120px;text-align:center');
+  btn(476, 310, 52, 36, '+', canUp ? 'ghost' : 'off', 24, () => setMaxRun(MAX_RUNS[MAX_RUNS.indexOf(maxRunS()) + 1]));
+  if (!canUp && ci < MAX_RUNS.length - 1) region(476, 310, 52, 36, () => setMaxRun(MAX_RUNS[ci + 1]));
+  row('Brake pedal', (brake ? 'Pressed' : 'Released') + ' - override on', 370, brake ? CRIT : OK);
+  lab('MANUAL', 24, 414);
+  row('Interior outputs', interior ? 'Shown' : 'Hidden', 456);
+  btn(560, 428, 184, 44, interior ? 'HIDE' : 'SHOW', 'ghost', 17, () => { interior = !interior; namesPage = 0; draw(); });
+
+  lab('THEME', 800, 74);
+  Object.keys(TH).forEach((id, i) => btn(800 + i * 197, 88, 185, 56, TH[id].n, id === theme ? 'primary' : 'ghost', 19, () => { theme = id; draw(); }));
+  lab('OUTPUT NAMES', 800, 186);
+  const list = outs(), pages = Math.ceil(list.length / 12);
+  namesPage = Math.min(namesPage, pages - 1);
+  if (pages > 1) {
+    btn(1316, 148, 64, 44, '<', namesPage > 0 ? 'ghost' : 'off', 22, () => { namesPage--; draw(); });
+    txt((namesPage + 1) + ' / ' + pages, 1406, 178, 19, '#fff', 'font-weight:600;width:80px;text-align:center');
+    btn(1512, 148, 64, 44, '>', namesPage < pages - 1 ? 'ghost' : 'off', 22, () => { namesPage++; draw(); });
+  }
+  list.slice(namesPage * 12, namesPage * 12 + 12).forEach((e, i) => {
+    const x = 800 + Math.floor(i / 6) * 396, y = 198 + (i % 6) * 50;
+    txt(hx(e), x, y + 29, 15, DIM);
+    el(`position:absolute;left:${x + 36}px;top:${y}px;width:230px;height:44px;border-radius:8px;background:rgba(255,255,255,.06)`);
+    txt(nm(e), x + 48, y + 29, 18, custom[e] ? A : '#fff', custom[e] ? 'font-weight:600' : '');
+    btn(x + 276, y, 104, 44, 'RENAME', 'ghost', 15, () => { custom[e] = RENAMES[(RENAMES.indexOf(custom[e]) + 1) % RENAMES.length]; draw(); });
+  });
+}
+
+const wrap = document.getElementById('wrap');
+function fit() { st.style.transform = `scale(${wrap.clientWidth / 1600})`; }
+new ResizeObserver(fit).observe(wrap);
+fit(); draw();
+</script>
+</body>
+</html>

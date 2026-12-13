@@ -2,6 +2,26 @@
 
 BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 / iDrive 8). For use on private property only.
 
+<p align="center">
+  <img src="../../docs/screens/lightshow-strobe.gif" alt="LightShow playing Crossfire, switching to 1.5x, pausing for the brake pedal, then playing Chaos" width="100%"><br>
+  <sub>Crossfire at 1x and 1.5x, the brake pedal pausing it (BRAKE badge), then a live switch to Chaos. Recorded from the app with a simulated car (about 200 ms per light command, as on the real link).</sub>
+</p>
+
+**[Open the interactive preview](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)**:
+every page in your browser, with a simulated car and a brake pedal button. The file is
+[docs/lightshow-preview.html](../../docs/lightshow-preview.html); it also opens straight from a clone.
+
+<table>
+<tr>
+<td width="50%"><img src="../../docs/screens/lightshow-2-braking.png" alt="Strobe page while braking"><br><b>Strobe</b>: patterns, speed, flash timing and the lamp strip; here paused by the brake pedal</td>
+<td width="50%"><img src="../../docs/screens/lightshow-3-manual.png" alt="Manual page"><br><b>Manual</b>: single BDC outputs, with Restore All</td>
+</tr>
+<tr>
+<td width="50%"><img src="../../docs/screens/lightshow-4-custom.png" alt="Custom page"><br><b>Custom</b>: saved sets of outputs</td>
+<td width="50%"><img src="../../docs/screens/lightshow-5-setup.png" alt="Setup page"><br><b>Setup</b>: connection, guards, Max run, brake pedal, theme and output names</td>
+</tr>
+</table>
+
 ## Pages
 
 | Page | What it does |
