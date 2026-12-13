@@ -48,7 +48,7 @@ const DIM = '#8e9199', WARN = '#ffb020', CRIT = '#ff1f1f', OK = '#2fd27a';
 const LAMPS = ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR', 'brake', 'reverse', 'rearFog'];
 const LL = { parkL: 'PARK L', indL: 'TURN L', cornL: 'CORNER L', high: 'HIGH', fog: 'FOG', cornR: 'CORNER R', indR: 'TURN R', parkR: 'PARK R', brake: 'BRAKE', reverse: 'REVERSE', rearFog: 'REAR FOG' };
 const PATS = [
-  ['Lightning', 'Rapid high beam strobe', 60, 120, ['high']],
+  ['Whiteout', 'Fog, brake, corners - twice', 100, 180, ['fog', 'fog', 'brake', 'brake', ['cornL', 'cornR'], ['cornL', 'cornR']]],
   ['Pursuit', 'High beam bursts of four', 60, 120, ['high', 'high', 'high', 'high', null]],
   ['Crossfire', 'Corner lights left / right', 100, 180, ['cornL', 'cornR']],
   ['Ping-Pong', 'Turn signals left / right', 120, 200, ['indL', 'indR']],
@@ -77,7 +77,8 @@ function timing(p, k) {
   on = Math.max(40, Math.min(on, 500, step - 20));
   return { on, step };
 }
-const lampsOf = (p) => (p[4] === 'random' ? LAMPS : LAMPS.filter((l) => p[4].includes(l)));
+const lampsOf = (p) => (p[4] === 'random' ? LAMPS : LAMPS.filter((l) => p[4].flat().includes(l)));
+const PAIR_LEAD_MS = 250;   // lamps of one step: each sent earlier stays lit longer, so they go out together
 function stepAt(p, i, prev) {
   if (p[4] !== 'random') return p[4][i % p[4].length];
   let k; do { k = LAMPS[Math.floor(Math.random() * 11)]; } while (k === prev); return k;
@@ -106,9 +107,14 @@ async function run(g, preview) {
     if (!preview && brake) { stats.lastEnd = 0; await sleep(100); continue; }   // held: only TesterPresent goes out
     const p = PATS[sel], tm = timing(p, speed), at = performance.now(), lamp = stepAt(p, i++, last);
     if (lamp) {
-      if (!preview) await transport();                           // 2E D542: the BDC lights it for tm.on
+      last = lamp;
+      const group = Array.isArray(lamp) ? lamp : [lamp];
+      for (let k = 0; k < group.length; k++) {
+        if (!preview) await transport();                         // 2E D542: the BDC lights it for its time
+        if (g !== gen || (brake && !preview)) break;
+        flash(group[k], preview ? tm.on : Math.min(500, tm.on + (group.length - 1 - k) * PAIR_LEAD_MS), !preview);
+      }
       if (g !== gen) break;
-      if (preview || !brake) { last = lamp; flash(lamp, tm.on, !preview); }
     }
     const left = Math.max(tm.step, preview ? 200 : 0) - (performance.now() - at);
     if (left > 0 && g === gen && !(brake && !preview)) await sleep(left);

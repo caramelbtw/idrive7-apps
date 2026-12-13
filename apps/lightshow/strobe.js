@@ -41,9 +41,11 @@ var LAMP_LABEL = {
     cornR: 'CORNER R', indR: 'TURN R', parkR: 'PARK R', brake: 'BRAKE', reverse: 'REVERSE', rearFog: 'REAR FOG',
 };
 
-// on/step in ms at 1x; null in seq is a dark step. on and step stay <= 250 so the slowest speed (2x) is <= 500 ms.
+// on/step in ms at 1x; null in seq is a dark step, an array lights its lamps together (see PAIR_LEAD_MS).
+// on and step stay <= 250 so the slowest speed (2x) is <= 500 ms.
 var PATTERNS = [
-    { id: 'lightning',   name: 'Lightning',   description: 'Rapid high beam strobe',      on: 60,  step: 120, seq: ['high'] },
+    { id: 'whiteout',    name: 'Whiteout',    description: 'Fog, brake, corners - twice', on: 100, step: 180,
+        seq: ['fog', 'fog', 'brake', 'brake', ['cornL', 'cornR'], ['cornL', 'cornR']] },
     { id: 'pursuit',     name: 'Pursuit',     description: 'High beam bursts of four',    on: 60,  step: 120, seq: ['high', 'high', 'high', 'high', null] },
     { id: 'crossfire',   name: 'Crossfire',   description: 'Corner lights left / right',  on: 100, step: 180, seq: ['cornL', 'cornR'] },
     { id: 'pingpong',    name: 'Ping-Pong',   description: 'Turn signals left / right',   on: 120, step: 200, seq: ['indL', 'indR'] },
@@ -72,7 +74,21 @@ function timing(p, k) {
     return { on: on, step: step, ticks: Math.round(on / 10) };
 }
 
-function lampsOf(p) { return p.seq === 'random' ? LAMPS.slice() : LAMPS.filter(function (l) { return p.seq.indexOf(l) >= 0; }); }
+function lampsOf(p) {
+    if (p.seq === 'random') return LAMPS.slice();
+    var all = [].concat.apply([], p.seq);
+    return LAMPS.filter(function (l) { return all.indexOf(l) >= 0; });
+}
+
+/* A step that lights several lamps together: the car takes one command at a time (~200 ms each),
+ * so each lamp sent before the last one is lit that much longer (the slowest answer), and they go out about together. */
+var PAIR_LEAD_MS = 250;
+/** [lamp, on ms] for each lamp of a step (one, several or none), the first ones lit longer. */
+function flashesOf(step, on) {
+    if (!step) return [];
+    var lamps = Array.isArray(step) ? step : [step];
+    return lamps.map(function (l, k) { return [l, Math.min(MAX_MS, on + (lamps.length - 1 - k) * PAIR_LEAD_MS)]; });
+}
 
 function stepAt(p, i, prev) {
     if (p.seq !== 'random') return p.seq[i % p.seq.length];
@@ -150,7 +166,7 @@ Strober.prototype._sleep = function (ms) {
 Strober.prototype._run = async function (gen) {
     var self = this, L = this.link;
     var live = function () { return gen === self._gen; };
-    var t0 = Date.now(), i = 0, last = null, misses = 0, why = null, opened = false, lastTp = 0;
+    var t0 = Date.now(), i = 0, last = null, misses = 0, why = null, opened = false, lastTp = 0, litNow = [];
     try {
         if (!live()) return;
         L.wake(BDC);
@@ -168,25 +184,28 @@ Strober.prototype._run = async function (gen) {
                 continue;
             }
             var p = this.pattern, tm = timing(p, this.speed), at = Date.now();
-            var lamp = stepAt(p, i++, last);
-            if (lamp) {
-                var r = await L.lightFn(BDC, FN[lamp], tm.ticks);
+            var step = stepAt(p, i++, last), fl = flashesOf(step, tm.on), failed = false;
+            if (step) { last = step; litNow = []; }
+            for (var k = 0; k < fl.length && live() && !this.hold; k++) {
+                var r = await L.lightFn(BDC, FN[fl[k][0]], Math.round(fl[k][1] / 10));
                 if (r === true) {
-                    misses = 0; last = lamp; lastTp = Date.now();
-                    if (live() && this.onFlash) this.onFlash(lamp, tm.on);
+                    misses = 0; lastTp = Date.now(); litNow.push(fl[k][0]);
+                    if (live() && this.onFlash) this.onFlash(fl[k][0], fl[k][1]);
                 } else if (r !== null || ++misses >= 3) {
                     why = r === null ? 'BDC stopped answering' : 'BDC refused the light function (' + r + ')';
+                    failed = true;
                     break;
                 }
             }
+            if (failed) break;
             var left = tm.step - (Date.now() - at);
             if (left > 0 && live() && !this.hold) await this._sleep(left);
         }
     } catch (e) {
         why = String(e && e.message || e);
     } finally {
-        // only the last flash can still be lit: cut it, then the session goes
-        if (last) await L.lightFn(BDC, FN[last], 0).catch(noop);
+        // only the last step's lamps can still be lit: cut them, then the session goes
+        for (var c = 0; c < litNow.length; c++) await L.lightFn(BDC, FN[litNow[c]], 0).catch(noop);
         if (opened) await L.ask(BDC, 0x10, [0x01]).catch(noop);
         var current = live();
         if (current) this.running = false;
@@ -256,6 +275,7 @@ module.exports = {
     stepAt: stepAt,
     Strober: Strober,
     BRAKE_SIGNAL: BRAKE_SIGNAL,
+    flashesOf: flashesOf,
     brakeOf: brakeOf,
     Outputs: Outputs,
 };

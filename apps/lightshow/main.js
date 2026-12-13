@@ -255,7 +255,8 @@ mgu.run({
                 if (!previewing) return;
                 var p = S.PATTERNS[selected], tm = S.timing(p, speed);
                 var lamp = S.stepAt(p, i++, last);
-                if (lamp) { last = lamp; flash(lamp, tm.on); }
+                if (lamp) last = lamp;
+                S.flashesOf(lamp, tm.on).forEach(function (f) { flash(f[0], tm.on); });     // on screen they start together
                 previewTimer = setTimeout(tick, Math.max(tm.step, TRANSPORT_MS));
             })();
             changed();

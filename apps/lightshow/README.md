@@ -3,8 +3,8 @@
 BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 / iDrive 8). For use on private property only.
 
 <p align="center">
-  <img src="../../docs/screens/lightshow-strobe.gif" alt="LightShow playing Crossfire, switching to 1.5x, pausing for the brake pedal, then playing Chaos" width="100%"><br>
-  <sub>Crossfire at 1x and 1.5x, the brake pedal pausing it (BRAKE badge), then a live switch to Chaos. Recorded from the app with a simulated car (about 200 ms per light command, as on the real link).</sub>
+  <img src="../../docs/screens/lightshow-strobe.gif" alt="LightShow playing Whiteout, switching to 1.5x, pausing for the brake pedal, then playing Chaos" width="100%"><br>
+  <sub>Whiteout (fogs, brake, both corners) at 1x and 1.5x, the brake pedal pausing it (BRAKE badge), then a live switch to Chaos. Recorded from the app with a simulated car (about 200 ms per light command, as on the real link).</sub>
 </p>
 
 **[Open the interactive preview](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)**:
@@ -35,7 +35,7 @@ every page in your browser, with a simulated car and a brake pedal button. The f
 
 | Pattern | Lamps |
 |---------|-------|
-| Lightning | Rapid high beam strobe |
+| Whiteout | Front fogs x2, brake x2, both corner lamps together x2, repeat |
 | Pursuit | High beam bursts of four |
 | Crossfire | Corner lights left / right |
 | Ping-Pong | Turn signals left / right |
