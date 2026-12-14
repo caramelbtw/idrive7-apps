@@ -21,6 +21,15 @@ p.sub { margin: 0 0 16px; color: #8e9199; font-size: 14px; line-height: 1.5; }
 #pedal { font: inherit; font-size: 14px; font-weight: 600; color: #fff; background: #3a1214; border: 1px solid #ff1f1f; border-radius: 10px; padding: 10px 18px; cursor: pointer; user-select: none; touch-action: none; }
 #pedal.on { background: #ff1f1f; }
 .note { margin-top: 18px; font-size: 13px; color: #8e9199; line-height: 1.6; }
+#phoneBox { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.phone { position: relative; }
+#phoneOff { position: absolute; inset: 0; background: rgba(8, 9, 12, .93); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px; text-align: center; color: #e8eaee; font-size: 15px; line-height: 1.5; }
+#phoneOff[hidden] { display: none; }
+#phoneOff button { font: inherit; font-weight: 600; color: #04121f; background: #81c4ff; border: 0; border-radius: 10px; padding: 11px 20px; cursor: pointer; }
+.phone { width: 390px; max-width: 100%; height: 760px; border-radius: 38px; border: 10px solid #2a2d33; background: #0d0f12; overflow: hidden; box-shadow: 0 0 0 1px #3a3d44; flex: none; }
+.phone iframe { width: 100%; height: 100%; border: 0; display: block; }
+.phoneside { flex: 1 1 260px; min-width: 0; font-size: 13px; color: #8e9199; line-height: 1.6; max-width: 60ch; }
+.phoneside h2 { font-size: 15px; color: #e8eaee; margin: 0 0 6px; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -35,8 +44,20 @@ p.sub { margin: 0 0 16px; color: #8e9199; font-size: 14px; line-height: 1.5; }
   <span>Longest dark gap: <b id="mDark">-</b></span>
   <span>Run time: <b id="mRun">-</b></span>
 </div>
-<p class="note">Try: pick a pattern and press PLAY, change the speed or pattern while it plays, hold the brake pedal button, then STOP. The gear (top right) opens Setup: Max run uses - / +, and a double tap on Enabled / Disabled next to Guards switches the safety guards (240 and 480 s need them off). Rename cycles through a few names here; on the car it opens a list.</p>
+<p class="note">Try: pick a pattern and press PLAY, change the speed or pattern while it plays, hold the brake pedal button, then STOP. The gear (top right) opens Setup: Max run uses - / +, and a double tap on Enabled / Disabled next to Guards switches the safety guards (240 and 480 s need them off). Rename cycles through a few names here; on the car it opens a list. The simulated phone below is the real phone page: on the car, Custom &gt; TURN ON shows a QR code, and the phone works once it has scanned it (here: Turn on and scan).</p>
+<div id="phoneBox">
+  <div class="phone"><iframe id="phoneFrame" name="lightshow-preview" title="LightShow phone page (simulated phone)"></iframe>
+    <div id="phoneOff"><div>Phone access is off on the car.<br>On the car, Custom &gt; TURN ON shows the QR code this phone scans.</div><button type="button" id="phoneOn">Turn on and scan</button></div>
+  </div>
+  <div class="phoneside">
+    <h2>Your phone, simulated</h2>
+    <p>This is the page the car serves to your phone after you scan its QR code (the real page, apps/lightshow/phone_page.js). Pick a slot, tap lamps into steps, set the timing, Play to watch it, then <b>Send to car</b>: the car screen above shows it on Custom (Your patterns) and on Strobe with a MINE tag, ready to play.</p>
+    <p>Each pattern also has a code (capital letters and digits) to keep or share; Have a code? opens one. On the car the phone has to be on the car's Wi-Fi, and phone access turns itself off after 15 minutes unused.</p>
+  </div>
+</div>
 </main>
+<script src="../apps/lightshow/code.js"></script>
+<script src="../apps/lightshow/qr.js"></script>
 <script>
 const TH = {
   m_red: { n: 'M Red', bg: '#050506', a: '#ff5a5f', sel: '#e1001a' },
@@ -57,6 +78,9 @@ const PATS = [
   ['Orbit', 'Every lamp around the car', 120, 160, ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR', 'reverse', 'brake', 'rearFog']],
   ['Chaos', 'A random lamp every step', 90, 160, 'random'],
 ];
+const BASE = PATS.map((p) => p.slice());
+const SLOT_IDS = PatternCode.SLOTS;
+let codes = {}, phoneOn = false, phoneToken = '';
 const SPEEDS = [['2x', 0.5], ['1.5x', 0.67], ['1x', 1], ['0.75x', 1.33], ['0.5x', 2]];
 const MAX_RUNS = [30, 60, 120, 240, 480], GUARDED_MAX = 120;
 const NAMES = { 1: 'Low L', 2: 'Low R', 3: 'DRL L', 4: 'DRL R', 5: 'Side Mkr L', 6: 'Side Mkr R', 7: 'High L', 8: 'High R' };
@@ -64,7 +88,7 @@ const RENAMES = ['Park L', 'Park R', 'Fog L', 'Fog R', 'Tail L', 'Tail R', 'Brak
 const hx = (e) => e.toString(16).toUpperCase().padStart(2, '0');
 
 let page = 0, lastPage = 0, theme = 'm_tricolour', sel = 0, speed = 1, playing = false, previewing = false;
-let lit = {}, gen = 0, interior = false, manual = {}, sets = [], selSet = -1, note = '', custom = {}, namesPage = 0;
+let lit = {}, gen = 0, interior = false, manual = {}, note = '', custom = {}, namesPage = 0;
 let guardsOff = false, maxRun = 30, guardTap = 0, brake = false, runStart = 0;
 let stats = { max: 0, dark: 0, lastEnd: 0 };
 const nm = (e) => custom[e] || NAMES[e] || 'Output ' + hx(e);
@@ -193,7 +217,8 @@ function strobePage(T, A, now) {
   PATS.forEach((p, i) => {
     const x = 24 + (i % 4) * 258, y = 88 + Math.floor(i / 4) * 166, s = i === sel, act = s && playing;
     el(`position:absolute;left:${x}px;top:${y}px;width:242px;height:150px;border-radius:12px;background:${act ? wa(A, 0.22) : s ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.045)'};${s ? `border:2px solid ${act ? A : wa(A, 0.55)}` : ''}`, null, () => { sel = i; draw(); });
-    txt(p[0], x + 20, y + 48, 30, act ? A : '#fff', 'font-weight:600;pointer-events:none');
+    txt(p[0], x + 20, y + 48, 30, act ? A : '#fff', 'font-weight:600;pointer-events:none' + (p[5] ? ';max-width:156px;overflow:hidden;text-overflow:ellipsis' : ''));
+    if (p[5]) txt('MINE', x + 180, y + 30, 13, A, 'font-weight:700;letter-spacing:1.5px;pointer-events:none;width:44px;text-align:right');
     txt(p[1], x + 20, y + 80, 17, DIM, 'pointer-events:none');
     const u = lampsOf(p);
     LAMPS.forEach((l, j) => el(`position:absolute;pointer-events:none;left:${x + 20 + j * 15 + (j >= 8 ? 8 : 0)}px;top:${y + 114}px;width:11px;height:11px;border-radius:3px;background:${u.includes(l) ? (act ? A : 'rgba(255,255,255,.7)') : 'rgba(255,255,255,.12)'}`));
@@ -237,22 +262,80 @@ function manualPage(T, A) {
   btn(24, 452, 260, 48, 'RESTORE ALL', act ? 'danger' : 'off', 19, () => { manual = {}; draw(); });
   txt(act ? act + ' on' : 'BDC - ready', 308, 482, 17, DIM);
 }
+/* ---- your patterns: codes from the phone, as in main.js ---- */
+function applyCode(text) {
+  const d = PatternCode.decode(text);
+  if (!d.ok) return { ok: false, error: d.short ? 'That code is too short' : 'Check the code: ' + d.error };
+  const i = SLOT_IDS.indexOf(d.slot), b = BASE[i], name = ('My ' + b[0]).length <= 14 ? 'My ' + b[0] : b[0];
+  const lamps = new Set(d.seq.filter(Boolean).flat());
+  PATS[i] = [name, d.seq.length + ' steps, ' + lamps.size + ' lamps', d.on, d.step, d.seq, true];
+  codes[d.slot] = d.code; note = name + ' is on the Strobe page'; draw();
+  return { ok: true, slot: d.slot, name };
+}
+function removeCode(id) {
+  const i = SLOT_IDS.indexOf(id);
+  if (i < 0) return { ok: false, error: 'no such slot' };
+  delete codes[id]; PATS[i] = BASE[i].slice(); note = BASE[i][0] + ' is the built-in again'; draw(); poke();
+  return { ok: true, slot: id, name: BASE[i][0] };
+}
+const poke = () => { const f = document.getElementById('phoneFrame'); if (f && f.contentWindow) f.contentWindow.postMessage({ lightshowPoke: true }, '*'); };
+function setPhone(on) {
+  phoneOn = on;
+  phoneToken = on ? Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('') : '';
+  document.getElementById('phoneOff').hidden = on;
+  poke();
+  note = on ? '' : 'Phone access off'; draw();
+}
+// the simulated phone's requests (postMessage from the iframe instead of HTTP on the car's Wi-Fi)
+window.addEventListener('message', (ev) => {
+  const m = ev.data;
+  if (!m || !m.lightshowAsk) return;
+  let r;
+  if (!phoneOn) r = { ok: false, error: 'Phone access is off on the car: turn it on on the Custom page' };
+  else if (m.op === 'state') r = { slots: SLOT_IDS.map((id, i) => ({ id, name: PATS[i][0], code: codes[id] || null })) };
+  else if (m.op === 'apply') r = applyCode(String(m.body && m.body.code || ''));
+  else if (m.op === 'remove') r = removeCode(String(m.body && m.body.slot || ''));
+  else r = { ok: false, error: 'not found' };
+  ev.source.postMessage({ lightshowReply: true, id: m.id, result: r }, '*');
+});
+let qrCache = { url: '', html: '' };
+function qrHtml(url, box) {
+  if (qrCache.url !== url) {
+    const m = QR.encode(url), n = m.size + 8;
+    let rects = '';
+    for (let y = 0; y < m.size; y++) for (let x = 0; x < m.size; x++) if (m.dark(x, y)) rects += `M${x + 4} ${y + 4}h1v1h-1z`;
+    qrCache = { url, html: `<svg width="${box}" height="${box}" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><rect width="${n}" height="${n}" rx="1.4" fill="#fff"/><path d="${rects}" fill="#000"/></svg>` };
+  }
+  return qrCache.html;
+}
 function customPage(T, A) {
-  lab('SAVED SETS', 24, 74);
-  lab('SWITCH LIGHTS ON IN MANUAL, THEN SAVE THEM HERE', 1520, 74, true);
-  if (!sets.length) txt('No saved sets yet', 800, 240, 26, DIM, 'transform:translateX(-50%)');
-  sets.forEach((s, i) => {
-    const x = 24 + (i % 4) * 392, y = 88 + Math.floor(i / 4) * 176, se = i === selSet;
-    el(`position:absolute;left:${x}px;top:${y}px;width:376px;height:160px;border-radius:12px;background:${se ? wa(A, 0.18) : 'rgba(255,255,255,.05)'};${se ? `border:2px solid ${A}` : ''}`, null, () => { selSet = i; draw(); });
-    txt(s.name, x + 20, y + 50, 28, se ? A : '#fff', 'font-weight:600;pointer-events:none');
-    txt(s.e.map(nm).join(', '), x + 20, y + 86, 17, DIM, 'width:336px;overflow:hidden;text-overflow:ellipsis;pointer-events:none');
-    txt(s.e.length + ' lights', x + 20, y + 136, 15, DIM, 'pointer-events:none');
+  lab('PHONE ACCESS', 24, 74);
+  const tx = 354;
+  if (phoneOn) {
+    const q = el('position:absolute;left:24px;top:88px;width:300px;height:300px', null, () => document.getElementById('phoneBox').scrollIntoView({ behavior: 'smooth' }));
+    q.innerHTML = qrHtml('http://172.16.222.97:8471/#' + phoneToken, 300);
+    txt('Scan with your phone', tx, 118, 26, '#fff', 'font-weight:600');
+    ["1   Join the car's Wi-Fi on the phone", '2   Scan this QR code', '3   Make a pattern, then Send to car'].forEach((s, i) => txt(s, tx, 162 + i * 36, 19, '#fff'));
+    txt('172.16.222.97:8471', tx, 290, 16, DIM);
+    txt('A new code each time; off after 15 min unused', tx, 316, 16, DIM);
+    btn(tx, 340, 220, 48, 'TURN OFF', 'ghost', 18, () => setPhone(false));
+  } else {
+    el('position:absolute;left:24px;top:88px;width:300px;height:300px;border-radius:12px;background:rgba(255,255,255,.05)');
+    txt('Off', 174, 248, 28, wa(DIM, 0.7), 'font-weight:600;transform:translateX(-50%)');
+    txt('Make patterns on your phone', tx, 118, 26, '#fff', 'font-weight:600');
+    ['Turn phone access on and scan the QR code', "with your phone on the car's Wi-Fi. Your", 'patterns take the place of built-in ones.'].forEach((s, i) => txt(s, tx, 162 + i * 30, 19, DIM));
+    btn(tx, 340, 260, 48, 'TURN ON', 'primary', 18, () => setPhone(true));
+  }
+  lab('YOUR PATTERNS', 900, 74);
+  const cw = (1520 - 900 - 16) / 2;
+  SLOT_IDS.forEach((id, i) => {
+    const x = 900 + (i % 2) * (cw + 16), y = 88 + Math.floor(i / 2) * 92, code = codes[id];
+    el(`position:absolute;left:${x}px;top:${y}px;width:${cw}px;height:82px;border-radius:10px;background:${code ? wa(A, 0.14) : 'rgba(255,255,255,.045)'}`);
+    txt(PATS[i][0], x + 16, y + 34, 21, code ? A : '#fff', 'font-weight:600');
+    txt(code ? code.replace(/(.{4})(?=.)/g, '$1 ') : 'Built-in', x + 16, y + 62, 15, DIM);
+    if (code) btn(x + cw - 116, y + 19, 100, 44, 'REMOVE', 'ghost', 15, () => removeCode(id));
   });
-  const on = Object.keys(manual).map(Number), act = on.length;
-  btn(24, 452, 260, 48, 'SAVE CURRENT', act && sets.length < 8 ? 'primary' : 'off', 19, () => { sets.push({ name: 'Set ' + (sets.length + 1), e: on }); selSet = sets.length - 1; draw(); });
-  btn(300, 452, 220, 48, 'ACTIVATE', selSet >= 0 ? 'primary' : 'off', 19, () => { if (playing) stop(); sets[selSet].e.forEach((e) => { manual[e] = 1; }); draw(); });
-  btn(536, 452, 180, 48, 'DELETE', selSet >= 0 ? 'ghost' : 'off', 19, () => { sets.splice(selSet, 1); selSet = -1; draw(); });
-  btn(1316, 452, 260, 48, 'RESTORE ALL', act ? 'danger' : 'off', 19, () => { manual = {}; draw(); });
+  txt(note || 'BDC - ready', 24, 482, 17, note ? DIM : DIM);
 }
 function setMaxRun(v) {
   if (v > GUARDED_MAX && !guardsOff) { note = v + ' s needs the safety guards off'; draw(); return; }
@@ -304,6 +387,9 @@ function setupPage(T, A) {
   });
 }
 
+const phoneFrame = document.getElementById('phoneFrame');
+if (window.PHONE_SRCDOC) phoneFrame.srcdoc = window.PHONE_SRCDOC; else phoneFrame.src = 'lightshow-patterns.html#preview';
+document.getElementById('phoneOn').onclick = () => { stopPreview(); if (playing) stop(); page = 2; setPhone(true); };
 const wrap = document.getElementById('wrap');
 function fit() { st.style.transform = `scale(${wrap.clientWidth / 1600})`; }
 new ResizeObserver(fit).observe(wrap);

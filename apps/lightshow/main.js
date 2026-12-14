@@ -4,7 +4,7 @@
  *
  *   Strobe   patterns flashed with the BDC's own timed lamp functions
  *   Manual   switch single BDC outputs on and off
- *   Custom   saved sets of Manual outputs
+ *   Custom   your own patterns, sent from a phone (QR code, phone.js) as pattern codes (code.js)
  *   Setup    (gear, top right) connection, theme, output names
  */
 var mgu = require('./kit/mgu');
@@ -13,6 +13,11 @@ var withAlpha = require('./kit/canvas').withAlpha;
 var S = require('./strobe');
 var Sheet = require('./kit/sheet');
 var CoderLink = require('./link').CoderLink;
+var PatternCode = require('./code');
+var QR = require('./qr');
+var PhoneAccess = require('./phone').PhoneAccess;
+var PHONE_PORT = require('./phone').PORT;
+var phonePage = require('./phone_page').page;
 
 var fs = require('fs');
 var path = require('path');
@@ -68,15 +73,57 @@ mgu.run({
         var previewing = false, previewTimer = null;
         var lit = {};                    // lamp -> lit until (ms)
         var manualPage = 0, namesPage = 0, lastPage = 0;
-        var selectedConfig = -1;
         var guardTap = 0;              // first tap of a double tap on the guards value
-
-        if (S.MINE.loaded) log.info('my-patterns.js: ' + S.MINE.loaded + ' pattern(s) of your own');
-        S.MINE.skipped.forEach(function (s) { log.warn('my-patterns.js skipped ' + s); });
-        if (S.MINE.skipped.length) note = 'my-patterns.js: ' + S.MINE.skipped[0];
 
         var strober = new S.Strober(diagLink, log);
         var outputs = new S.Outputs(diagLink, log);
+
+        /* ---- your patterns: a pattern code per slot (dataDir survives app updates) ---- */
+        var CODES_FILE = path.join(ctx.dataDir, 'pattern_codes.json');
+        var codes = readJson(CODES_FILE, {});
+        if (!codes || typeof codes !== 'object' || Array.isArray(codes)) codes = {};
+        Object.keys(codes).forEach(function (id) {
+            var d = PatternCode.decode(codes[id]);
+            if (d.ok && d.slot === id) S.setSlot(id, S.patternOfCode(d));
+            else { log.warn('pattern code for ' + id + ' dropped: ' + (d.error || 'wrong slot')); delete codes[id]; }
+        });
+        // a slot changed: the strobe plays the new one at its next step
+        function slotChanged(i) { if (strober.running && i === selected) strober.pattern = S.PATTERNS[i]; changed(); }
+        function applyCode(text) {
+            var d = PatternCode.decode(text);
+            if (!d.ok) return { ok: false, error: d.short ? 'That code is too short' : 'Check the code: ' + d.error };
+            var p = S.patternOfCode(d), i = S.setSlot(d.slot, p);
+            codes[d.slot] = d.code;
+            writeJson(CODES_FILE, codes);
+            log.info('pattern code ' + d.code + ' in ' + d.slot);
+            note = p.name + ' is on the Strobe page';
+            slotChanged(i);
+            return { ok: true, slot: d.slot, name: p.name };
+        }
+        function removeCode(id) {
+            if (S.BUILTIN.map(function (p) { return p.id; }).indexOf(id) < 0) return { ok: false, error: 'no such slot' };
+            delete codes[id];
+            writeJson(CODES_FILE, codes);
+            var i = S.setSlot(id, null);
+            note = S.BUILTIN[i].name + ' is the built-in again';
+            slotChanged(i);
+            return { ok: true, slot: id, name: S.BUILTIN[i].name };
+        }
+        var pageHtml = null;
+        var phone = new PhoneAccess({
+            log: log,
+            page: function () {
+                if (!pageHtml) pageHtml = phonePage(fs.readFileSync(path.join(__dirname, 'code.js'), 'utf8'), S.BUILTIN);
+                return pageHtml;
+            },
+            state: function () {
+                return { slots: S.BUILTIN.map(function (p, i) { return { id: p.id, name: S.PATTERNS[i].name, code: codes[p.id] || null }; }) };
+            },
+            apply: applyCode,
+            remove: removeCode,
+            onChange: changed,
+        });
+        var qrOf = { url: '', m: null };
 
         function changed() { version++; if (loop) loop.kick(); }
 
@@ -88,11 +135,8 @@ mgu.run({
             try { fs.writeFileSync(file, JSON.stringify(v, null, 2)); } catch (e) { log.warn('save ' + path.basename(file) + ': ' + e); }
         }
         var NAMES_FILE = path.join(ctx.dataDir, 'element_names.json');
-        var CONFIGS_FILE = path.join(ctx.dataDir, 'custom_configs.json');
         var customNames = readJson(NAMES_FILE, {});
         if (!customNames || typeof customNames !== 'object' || Array.isArray(customNames)) customNames = {};
-        var customConfigs = readJson(CONFIGS_FILE, []);
-        if (!Array.isArray(customConfigs)) customConfigs = [];
 
         var NAME_CHOICES = [
             'Low L', 'Low R', 'DRL L', 'DRL R', 'Side Mkr L', 'Side Mkr R', 'High L', 'High R',
@@ -286,18 +330,6 @@ mgu.run({
             note = '';
             changed();
         }
-        async function activateConfig(cfg) {
-            if (strober.running) stopStrobe();
-            stopPreview();
-            for (var i = 0; i < cfg.elems.length; i++) {
-                if (outputs.isOn(cfg.elems[i])) continue;
-                var r = await outputs.set(cfg.elems[i], true);
-                changed();
-                if (r !== true) { note = r; break; }
-            }
-            if (!note) note = cfg.name + ' on';
-            changed();
-        }
         function stopAll() {
             stopPreview();
             if (strober.running) stopStrobe();
@@ -333,7 +365,7 @@ mgu.run({
         }
         function statusText(t) {
             if (brake.on && strober.running) return { s: 'Brake pedal pressed - strobe paused', c: t.warn };
-            if (note) return { s: note, c: /^Stopped:|refused|not|^my-patterns/i.test(note) ? t.warn : t.dim };
+            if (note) return { s: note, c: /^Stopped:|refused|not|^Check the code/i.test(note) ? t.warn : t.dim };
             return { s: diagLine, c: phase === 'error' ? t.crit : t.dim };
         }
 
@@ -430,42 +462,50 @@ mgu.run({
             if (pages > 1) pager(cv, t, X0 + XW - 260, 452, manualPage, pages, function (n) { manualPage = n; changed(); });
         }
 
-        /* ---- Custom page ---- */
-        function drawCustom(cv, t) {
-            var A = accentOf(t), on = outputs.active();
-            label(cv, t, 'SAVED SETS', X0, 74);
-            label(cv, t, 'SWITCH LIGHTS ON IN MANUAL, THEN SAVE THEM HERE', XR, 74, 'right');
-            if (!customConfigs.length) {
-                cv.text('No saved sets yet', 800, 240, 26, t.dim, { align: 'center' });
+        /* ---- Custom page: phone access (QR code) and your patterns ---- */
+        function drawQr(cv, x, y, box, url) {
+            if (qrOf.url !== url) qrOf = { url: url, m: QR.encode(url) };
+            var m = qrOf.m, px = Math.floor(box / (m.size + 8)), side = px * (m.size + 8);
+            var ox = x + Math.floor((box - side) / 2), oy = y + Math.floor((box - side) / 2);
+            cv.roundRect(ox, oy, side, side, 10, '#FFFFFF');
+            for (var my = 0; my < m.size; my++) {
+                for (var mx = 0; mx < m.size; mx++) if (m.dark(mx, my)) cv.fillRect(ox + (mx + 4) * px, oy + (my + 4) * px, px, px, '#000000');
             }
-            var cw = 376, ch = 160, gap = 16;
-            customConfigs.slice(0, 8).forEach(function (cfg, i) {
-                var x = X0 + (i % 4) * (cw + gap), y = 88 + Math.floor(i / 4) * (ch + gap), sel = i === selectedConfig;
-                cv.roundRect(x, y, cw, ch, 12, sel ? withAlpha(A, 0.18) : withAlpha(t.text, 0.05));
-                if (sel) cv.strokeRoundRect(x, y, cw, ch, 12, 2, A);
-                cv.text(fit(cv, cfg.name, 28, cw - 40, { font: 'bold' }), x + 20, y + 50, 28, sel ? A : t.text, { font: 'bold' });
-                cv.text(fit(cv, cfg.elems.map(elemName).join(', '), 17, cw - 40), x + 20, y + 86, 17, t.dim);
-                cv.text(cfg.elems.length + (cfg.elems.length === 1 ? ' light' : ' lights'), x + 20, y + 136, 15, withAlpha(t.dim, 0.8));
-                tap(x, y, cw, ch, function () { selectedConfig = i; changed(); });
+        }
+        function drawCustom(cv, t) {
+            var A = accentOf(t), qx = X0, qy = 88, box = 300, tx = X0 + 330;
+            label(cv, t, 'PHONE ACCESS', X0, 74);
+            if (phone.on) {
+                drawQr(cv, qx, qy, box, phone.url);
+                cv.text('Scan with your phone', tx, 118, 26, t.text, { font: 'bold' });
+                ['1   Join the car\'s Wi-Fi on the phone', '2   Scan this QR code', '3   Make a pattern, then Send to car'].forEach(function (s, i) {
+                    cv.text(s, tx, 162 + i * 36, 19, t.text);
+                });
+                cv.text(phone.host + ':' + PHONE_PORT, tx, 290, 16, t.dim);
+                cv.text('A new code each time; off after 15 min unused', tx, 316, 16, t.dim);
+                button(cv, t, tx, 340, 220, 48, 'TURN OFF', 'ghost', 18, function () { phone.stop(); note = 'Phone access off'; changed(); });
+            } else {
+                cv.roundRect(qx, qy, box, box, 12, withAlpha(t.text, 0.05));
+                cv.text('Off', qx + box / 2, qy + box / 2 + 10, 28, withAlpha(t.dim, 0.7), { align: 'center', font: 'bold' });
+                cv.text('Make patterns on your phone', tx, 118, 26, t.text, { font: 'bold' });
+                ['Turn phone access on and scan the QR code', 'with your phone on the car\'s Wi-Fi. Your', 'patterns take the place of built-in ones.'].forEach(function (s, i) {
+                    cv.text(s, tx, 162 + i * 30, 19, t.dim);
+                });
+                if (phone.error) cv.text(fit(cv, phone.error, 17, 560), tx, 270, 17, t.warn);
+                button(cv, t, tx, 340, 260, 48, 'TURN ON', 'primary', 18, function () { note = ''; phone.start(); changed(); });
+            }
+
+            var rx = 900, cw = (XR - rx - 16) / 2, chh = 82;
+            label(cv, t, 'YOUR PATTERNS', rx, 74);
+            S.BUILTIN.forEach(function (b, i) {
+                var x = rx + (i % 2) * (cw + 16), y = 88 + Math.floor(i / 2) * (chh + 10), code = codes[b.id];
+                cv.roundRect(x, y, cw, chh, 10, code ? withAlpha(A, 0.14) : withAlpha(t.text, 0.045));
+                cv.text(fit(cv, S.PATTERNS[i].name, 21, cw - (code ? 140 : 32), { font: 'bold' }), x + 16, y + 34, 21, code ? A : t.text, { font: 'bold' });
+                cv.text(code ? fit(cv, code.replace(/(.{4})(?=.)/g, '$1 '), 15, cw - 140) : 'Built-in', x + 16, y + 62, 15, t.dim);
+                if (code) button(cv, t, x + cw - 116, y + 19, 100, 44, 'REMOVE', 'ghost', 15, function () { removeCode(b.id); });
             });
-            var full = customConfigs.length >= 8;
-            button(cv, t, X0, 452, 260, 48, 'SAVE CURRENT', on.length && !full ? 'primary' : 'off', 19, function () {
-                var name = 'Set ' + (customConfigs.length + 1);
-                customConfigs.push({ name: name, elems: outputs.active() });
-                writeJson(CONFIGS_FILE, customConfigs);
-                selectedConfig = customConfigs.length - 1;
-                note = 'Saved ' + name; changed();
-            });
-            var cfg = customConfigs[selectedConfig];
-            button(cv, t, X0 + 276, 452, 220, 48, 'ACTIVATE', cfg ? 'primary' : 'off', 19, function () { activateConfig(cfg); });
-            button(cv, t, X0 + 512, 452, 180, 48, 'DELETE', cfg ? 'ghost' : 'off', 19, function () {
-                customConfigs.splice(selectedConfig, 1);
-                writeJson(CONFIGS_FILE, customConfigs);
-                selectedConfig = -1; changed();
-            });
-            button(cv, t, X0 + XW - 260, 452, 260, 48, 'RESTORE ALL', outputs.session ? 'danger' : 'off', 19, restoreOutputs);
             var stx = statusText(t);
-            cv.text(fit(cv, stx.s, 17, 560), X0 + 716, 482, 17, stx.c);
+            cv.text(fit(cv, stx.s, 17, 1500), X0, 482, 17, stx.c);
         }
 
         /* ---- Setup page ---- */

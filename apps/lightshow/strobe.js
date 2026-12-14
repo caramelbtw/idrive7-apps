@@ -67,57 +67,24 @@ var SPEEDS = [
 
 var MAX_MS = 500, MIN_ON_MS = 40;
 
-/* Your own patterns: my-patterns.js next to this file (made with docs/lightshow-patterns.html) lists
- * patterns that each take the place of a built-in one, by its id. Anything it gets wrong is skipped
- * and logged; the built-in pattern then stays. */
-var MAX_STEPS = 48, MAX_TOGETHER = 3;
-/** One entry of my-patterns.js -> a pattern, or a string saying what is wrong with it. */
-function checkPattern(e) {
-    if (!e || typeof e !== 'object') return 'not an object';
-    var base = PATTERNS.filter(function (p) { return p.id === e.replaces; })[0];
-    if (!base) return 'replaces "' + e.replaces + '": no such pattern';
-    if (!Array.isArray(e.seq) || !e.seq.length || e.seq.length > MAX_STEPS) return 'seq: 1 to ' + MAX_STEPS + ' steps';
-    var seq = [], lit = false;
-    for (var i = 0; i < e.seq.length; i++) {
-        var s = e.seq[i];
-        if (s === null) { seq.push(null); continue; }
-        var group = Array.isArray(s) ? s : [s];
-        if (!group.length || group.length > MAX_TOGETHER) return 'step ' + (i + 1) + ': 1 to ' + MAX_TOGETHER + ' lamps';
-        for (var k = 0; k < group.length; k++) {
-            if (!Object.prototype.hasOwnProperty.call(FN, group[k])) return 'step ' + (i + 1) + ': no lamp "' + group[k] + '"';
-            if (group.indexOf(group[k]) !== k) return 'step ' + (i + 1) + ': ' + group[k] + ' twice';
-        }
-        seq.push(group.length === 1 ? group[0] : group.slice());
-        lit = true;
-    }
-    if (!lit) return 'seq has no lamps';
-    var step = Math.round(Number(e.step)), on = Math.round(Number(e.on));
-    if (!(step >= 100 && step <= 250)) return 'step: 100 to 250 ms';
-    if (!(on >= MIN_ON_MS && on <= step - 20)) return 'on: ' + MIN_ON_MS + ' ms to step - 20';
-    var name = String(e.name || base.name).replace(/[^\x20-\x7E]/g, '').trim().slice(0, 14) || base.name;
-    var desc = String(e.description || '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 28) || 'Your own sequence';
-    return { id: base.id, name: name, description: desc, on: on, step: step, seq: seq, mine: true };
+/* Your own patterns come as codes (code.js), typed on the Custom page: each takes the place of one
+ * built-in pattern until it is removed. */
+var BUILTIN = PATTERNS.slice();
+/** A decoded code (code.js decode, ok) -> the pattern it plays. */
+function patternOfCode(d) {
+    var base = BUILTIN.filter(function (p) { return p.id === d.slot; })[0];
+    var lamps = [].concat.apply([], d.seq.filter(Boolean)).filter(function (l, i, a) { return a.indexOf(l) === i; });
+    return {
+        id: base.id, name: ('My ' + base.name).length <= 14 ? 'My ' + base.name : base.name,
+        description: d.seq.length + (d.seq.length === 1 ? ' step, ' : ' steps, ') + lamps.length + (lamps.length === 1 ? ' lamp' : ' lamps'),
+        on: d.on, step: d.step, seq: d.seq, mine: true, code: d.code, base: base.name,
+    };
 }
-/** Puts the entries of a my-patterns list in place of the built-in ones; returns what was skipped. */
-function applyMine(list) {
-    var skipped = [];
-    if (!Array.isArray(list)) return ['my-patterns.js: not a list'];
-    list.forEach(function (e, n) {
-        var p = checkPattern(e);
-        if (typeof p === 'string') { skipped.push('pattern ' + (n + 1) + ': ' + p); return; }
-        PATTERNS[PATTERNS.map(function (q) { return q.id; }).indexOf(p.id)] = p;
-    });
-    return skipped;
-}
-var MINE = { loaded: 0, skipped: [] };
-try {
-    var minePath = require('path').join(__dirname, 'my-patterns.js');
-    if (require('fs').existsSync(minePath)) {
-        MINE.skipped = applyMine(require(minePath));
-        MINE.loaded = PATTERNS.filter(function (p) { return p.mine; }).length;
-    }
-} catch (e) {
-    MINE.skipped = ['my-patterns.js: ' + (e && e.message || e)];
+/** Puts a pattern in its slot (by id), or the built-in one back with null; returns the slot's index. */
+function setSlot(id, pattern) {
+    var i = BUILTIN.map(function (p) { return p.id; }).indexOf(id);
+    if (i >= 0) PATTERNS[i] = pattern || BUILTIN[i];
+    return i;
 }
 
 /** A pattern's flash length and step length at speed k (a time multiplier), both capped at MAX_MS. */
@@ -331,7 +298,8 @@ module.exports = {
     BRAKE_SIGNAL: BRAKE_SIGNAL,
     flashesOf: flashesOf,
     brakeOf: brakeOf,
-    checkPattern: checkPattern,
-    MINE: MINE,
+    BUILTIN: BUILTIN,
+    patternOfCode: patternOfCode,
+    setSlot: setSlot,
     Outputs: Outputs,
 };
