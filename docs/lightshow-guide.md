@@ -23,7 +23,8 @@ the whole app with a simulated car and a simulated phone.
 
 ## What you need
 
-- A BMW with the MGU head unit (iDrive 7 or 8) and the BDC body controller. LightShow is made on a 2020 G01 X3.
+- A BMW with the MGU head unit (iDrive 7 or 8) and the BDC body controller. Tested and working on a
+  2020 G01 X3; it should work on other G-series cars with iDrive 7 or 8.
 - Root SSH access to the head unit, and BMW's app SDK extracted from your own unit: the same as for every app in
   this repository, see the [install guide](install.md#what-you-need).
 - Python 3.6+ and Node.js 14+ on your PC.

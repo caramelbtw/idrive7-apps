@@ -33,9 +33,11 @@ goes through a guard that only lets a fixed list of reads reach the car.
   <img src="docs/screens/lightshow-strobe.gif" alt="LightShow playing Whiteout, switching speed, pausing for the brake pedal, then playing Chaos" width="100%">
 </p>
 
-An exterior light show for the G01 X3: eight patterns flashed with the body controller's own lamp functions, a
+An exterior light show: eight patterns flashed with the body controller's own lamp functions, a
 brake pedal override that always wins, and your own patterns made on your phone: scan a QR code on the car, build
 the pattern, send it. For private property only.
+
+**Tested and working on a G01 X3. It should work on other G-series cars with iDrive 7 or 8.**
 
 <table>
 <tr>

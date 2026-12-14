@@ -1,6 +1,10 @@
 # LightShow
 
-BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 / iDrive 8). For use on private property only.
+BMW exterior light show, running on the MGU head unit (iDrive 7 / iDrive 8). For use on private property only.
+
+**Tested and working on a G01 X3. It should work on other G-series cars with iDrive 7 or 8.** Lamps a car doesn't
+have (rear fogs, front fogs, corner lights) stay dark in the patterns. On Setup, **Light functions: Ready (D542)**
+shows that the light shows will run on that car.
 
 <p align="center">
   <img src="../../docs/screens/lightshow-strobe.gif" alt="LightShow playing Whiteout, switching to 1.5x, pausing for the brake pedal, then playing Chaos" width="100%"><br>
