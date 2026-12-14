@@ -8,8 +8,12 @@ BMW exterior light show for the G01 X3, running on the MGU head unit (iDrive 7 /
 </p>
 
 **[Open the interactive preview](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)**:
-every page in your browser, with a simulated car, a brake pedal button and, on Custom, a simulated phone. The file is
+every page in your browser, with a simulated car, a brake pedal button and a simulated phone that sends patterns
+to it. The link works for anyone, so it's the one to share. The file is
 [docs/lightshow-preview.html](../../docs/lightshow-preview.html); it also opens straight from a clone.
+
+**[Read the guide](../../docs/lightshow-guide.md)**: installing, first start, playing, making your own patterns on
+your phone, pattern codes and troubleshooting, step by step.
 
 <table>
 <tr>
@@ -19,6 +23,16 @@ every page in your browser, with a simulated car, a brake pedal button and, on C
 <tr>
 <td width="50%"><img src="../../docs/screens/lightshow-4-custom.png" alt="Custom page"><br><b>Custom</b>: phone access (QR code) and your patterns</td>
 <td width="50%"><img src="../../docs/screens/lightshow-5-setup.png" alt="Setup page"><br><b>Setup</b>: connection, guards, Max run, brake pedal, theme and output names</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="34%"><img src="../../docs/screens/lightshow-6-phone.png" alt="The phone page: pattern slots and the step grid"></td>
+<td><b>Your phone</b>, after scanning the QR code on Custom: pick one of the eight slots (MINE marks the ones
+already replaced on the car), tap lamps into steps, set the timing, watch it on a drawing of the car, then
+<b>Send to car</b>. Every pattern is also a short code to keep or share. Captured from the app's own page at
+phone size.</td>
 </tr>
 </table>
 
@@ -46,7 +60,7 @@ every page in your browser, with a simulated car, a brake pedal button and, on C
 
 ### Your own patterns
 
-Any of the eight slots can play a pattern of your own, made on your phone:
+Any of the eight slots can play a pattern of your own, made on your phone (the [guide](../../docs/lightshow-guide.md#make-your-own-patterns-on-your-phone) goes through it step by step):
 
 1. On **Custom**, tap **Turn on** under Phone access. A QR code appears.
 2. Join the car's Wi-Fi on your phone (the hotspot wireless CarPlay / Android Auto use), then scan the code.

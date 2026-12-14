@@ -17,9 +17,19 @@
 </table>
 
 This repository is a fork of [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps),
-trimmed to this one app. It keeps that project's app kit (`kit/`: the runtime, GPU renderer, controller gate,
+trimmed to Readiness. It keeps that project's app kit (`kit/`: the runtime, GPU renderer, controller gate,
 emulator and build tools) and its installer (`deploy/`), which Readiness needs to build and install. The other
 apps, and their tests and documentation, are in the original repository.
+
+## Also here: LightShow
+
+<p align="center"><img src="docs/screens/lightshow-strobe.gif" alt="LightShow playing a light show" width="100%"></p>
+
+[**LightShow**](apps/lightshow/README.md) is an exterior light show for the G01 X3: patterns flashed with the
+body controller's own lamp functions, a brake pedal override, and your own patterns made on your phone (scan a QR
+code on the car, build it, send it). Unlike Readiness, it switches lamps, so it is for private property only.
+[Interactive preview](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)
+· [guide](docs/lightshow-guide.md) · build it with `python3 kit/tools/build.py lightshow`.
 
 ## The app
 
@@ -95,6 +105,7 @@ The full guide to the head unit, the installer, the renderer, writing apps and t
 | Path | What it is |
 |---|---|
 | `apps/readiness/` | the app: `main.js` (pages, polling), `link.js` (the read-only guard), `monitors.js` (readiness decoding, drive plan), `bmw.js` + `bmw_dtc.pack` (BMW fault codes and texts), `demo.js` (demo car) |
+| `apps/lightshow/` | LightShow: `main.js` (pages), `strobe.js` (patterns, strobe engine), `phone.js` + `phone_page.js` (phone access), `code.js` (pattern codes), `qr.js` |
 | `kit/runtime/` | the app runtime every app is built with (drawing, settings, diagnostics transport, data packs) |
 | `kit/renderd/` | the GPU renderer (mgu-render) and the controller gate, prebuilt |
 | `kit/tools/` | `build.py`, `make_kit.py`, `extract_sdk.js`, the emulator and preview, and the tests |

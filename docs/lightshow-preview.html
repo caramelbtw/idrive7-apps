@@ -388,7 +388,12 @@ function setupPage(T, A) {
 }
 
 const phoneFrame = document.getElementById('phoneFrame');
-if (window.PHONE_SRCDOC) phoneFrame.srcdoc = window.PHONE_SRCDOC; else phoneFrame.src = 'lightshow-patterns.html#preview';
+if (window.PHONE_SRCDOC) phoneFrame.srcdoc = window.PHONE_SRCDOC;
+else if (location.host === 'htmlpreview.github.io') {
+  // htmlpreview points frames at raw.githubusercontent.com, which serves HTML as plain text: load the page as srcdoc
+  const raw = location.search.slice(1).replace('//github.com/', '//raw.githubusercontent.com/').replace('/blob/', '/').replace(/[^/]*$/, 'lightshow-patterns.html');
+  fetch(raw).then((r) => r.text()).then((h) => { phoneFrame.srcdoc = h; }).catch(() => { phoneFrame.src = 'lightshow-patterns.html#preview'; });
+} else phoneFrame.src = 'lightshow-patterns.html#preview';
 document.getElementById('phoneOn').onclick = () => { stopPreview(); if (playing) stop(); page = 2; setPhone(true); };
 const wrap = document.getElementById('wrap');
 function fit() { st.style.transform = `scale(${wrap.clientWidth / 1600})`; }
