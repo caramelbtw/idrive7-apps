@@ -25,7 +25,7 @@ the whole app with a simulated car and a simulated phone.
 
 - A BMW with the MGU head unit (iDrive 7 or 8) and the BDC body controller. LightShow is made on a 2020 G01 X3.
 - Root SSH access to the head unit, and BMW's app SDK extracted from your own unit: the same as for every app in
-  this repository, see the [main README](../README.md#what-you-need).
+  this repository, see the [install guide](install.md#what-you-need).
 - Python 3.6+ and Node.js 14+ on your PC.
 - For your own patterns: a phone that can join the car's Wi-Fi.
 
@@ -41,7 +41,7 @@ HU=root@<unit-ip> PORT=22 KEY=~/.ssh/id_mgu deploy/push-to-car.sh install   # in
 ```
 
 On Windows use `python` instead of `python3`, and `deploy\push-to-car.ps1` (see the
-[main README](../README.md#quick-start)). Park the car with the ignition on, ideally with a battery charger
+[install guide](install.md#quick-start)). Park the car with the ignition on, ideally with a battery charger
 connected. After a minute or two **LightShow** appears under **Apps**.
 
 To update later, build and install again. Your own patterns, output names and settings are kept.
@@ -162,4 +162,4 @@ outputs names (Rename), and pick a colour theme.
 ## Removing it
 
 To remove only your own patterns: **REMOVE** each one on Custom. To remove the app and everything the installer
-added: `deploy/push-to-car.sh restore` (see the [main README](../README.md)).
+added: `deploy/push-to-car.sh restore` (see the [install guide](install.md)).
