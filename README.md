@@ -1,4 +1,4 @@
-<h1 align="center">iDrive 7 apps</h1>
+<h1 align="center">iDrive apps</h1>
 
 <p align="center">
   <b>Apps for the BMW MGU head unit (iDrive 7 / iDrive 8).</b>
