@@ -26,7 +26,7 @@ node kit/tools/extract_sdk.js x_call/javascript/app.js     # writes ./oap-sdk/
 **2. Test and build**
 
 ```sh
-python3 kit/tools/build.py <app>                 # readiness, lightshow or probe -> dist/<app>@<ver>.mgu
+python3 kit/tools/build.py <app>                 # readiness, lightshow, servicehistory or probe -> dist/<app>@<ver>.mgu
 python3 kit/tools/build.py --preview-only <app>  # without the SDK: an offline preview, not installable
 node kit/tools/test_readiness.js                 # Readiness only: the read-only guard, decoding, the app on a fake head unit
 ```
@@ -67,6 +67,7 @@ The full guide to the head unit, the installer, the renderer, writing apps and t
 |---|---|
 | `apps/readiness/` | Readiness: `main.js` (pages, polling), `link.js` (the read-only guard), `monitors.js` (readiness decoding, drive plan), `bmw.js` + `bmw_dtc.pack` (BMW fault codes and texts), `demo.js` (demo car) |
 | `apps/lightshow/` | LightShow: `main.js` (pages), `strobe.js` (patterns, strobe engine), `phone.js` + `phone_page.js` (phone access), `code.js` (pattern codes), `qr.js` |
+| `apps/servicehistory/` | Service History: `main.js` (the page, settings), `link.js` (the request guard and the record bytes) |
 | `apps/probe/` | Probe: `main.js` (pages), `link.js` (scan, DIDs, services, faults, traffic log, known control units) |
 | `kit/runtime/` | the app runtime every app is built with (drawing, settings, diagnostics transport, data packs) |
 | `kit/renderd/` | the GPU renderer (mgu-render) and the controller gate, prebuilt |

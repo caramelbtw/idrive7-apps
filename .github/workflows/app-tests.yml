@@ -41,6 +41,8 @@ jobs:
       - run: node kit/tools/test_diag_options.js
       - run: node kit/tools/test_readiness.js
       - run: python3 kit/tools/build.py --preview-only readiness
+      - run: node kit/tools/test_servicehistory.js
+      - run: python3 kit/tools/build.py --preview-only servicehistory
       - run: python3 kit/tools/test_fit_to_unit.py
       - run: python3 kit/tools/test_id8_ui.py
 

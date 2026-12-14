@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="#readiness">Readiness</a> · <a href="#lightshow">LightShow</a> · <a href="#probe">Probe</a>
+  <a href="#readiness">Readiness</a> · <a href="#lightshow">LightShow</a> · <a href="#service-history">Service History</a> · <a href="#probe">Probe</a>
 </p>
 
 ## Readiness
@@ -49,6 +49,31 @@ the pattern, send it. For private property only.
 **[Try it in your browser](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)**
 (every page, a simulated car and a simulated phone) · [guide](docs/lightshow-guide.md) ·
 [more about LightShow](apps/lightshow/README.md)
+
+## Service History
+
+<p align="center">
+  <img src="docs/screens/servicehistory-1-entry.png" alt="Service History page: today's date and the car's mileage, the services done as tiles, Add to service history" width="100%">
+</p>
+
+Adds a service you did to the car's own **Service history** list in iDrive. The date and the mileage come from the
+car (the head unit's clock and the instrument cluster's odometer) and can't be changed: you pick the services you
+did, press **Add to service history**, then press again to confirm. The entry is written as an independent
+workshop, under the name you set. It talks only to the head unit, through a guard that checks each record byte by
+byte and refuses every other unit and service.
+
+**Not yet tested on a car.**
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screens/servicehistory-2-confirm.png" alt="The Add button asking for the confirming press"><br><b>Confirm</b>: the second press, within 5 seconds, adds the entry</td>
+<td width="50%"><img src="docs/screens/servicehistory-3-settings.png" alt="Settings page"><br><b>Settings</b> (the gear, top right): who did the work (a shop name, DIY or a dealer code, up to 7 characters), km or miles, the colour theme</td>
+</tr>
+</table>
+
+<sub>Pictured with a simulated car.</sub>
+
+**[The app's code](apps/servicehistory/)**
 
 ## Probe
 
