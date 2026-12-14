@@ -71,6 +71,10 @@ mgu.run({
         var selectedConfig = -1;
         var guardTap = 0;              // first tap of a double tap on the guards value
 
+        if (S.MINE.loaded) log.info('my-patterns.js: ' + S.MINE.loaded + ' pattern(s) of your own');
+        S.MINE.skipped.forEach(function (s) { log.warn('my-patterns.js skipped ' + s); });
+        if (S.MINE.skipped.length) note = 'my-patterns.js: ' + S.MINE.skipped[0];
+
         var strober = new S.Strober(diagLink, log);
         var outputs = new S.Outputs(diagLink, log);
 
@@ -329,7 +333,7 @@ mgu.run({
         }
         function statusText(t) {
             if (brake.on && strober.running) return { s: 'Brake pedal pressed - strobe paused', c: t.warn };
-            if (note) return { s: note, c: /^Stopped:|refused|not/i.test(note) ? t.warn : t.dim };
+            if (note) return { s: note, c: /^Stopped:|refused|not|^my-patterns/i.test(note) ? t.warn : t.dim };
             return { s: diagLine, c: phase === 'error' ? t.crit : t.dim };
         }
 
@@ -345,7 +349,8 @@ mgu.run({
                 var sel = i === selected, act = sel && playing;
                 cv.roundRect(x, y, cw, ch, 12, act ? withAlpha(A, 0.22) : sel ? withAlpha(t.text, 0.1) : withAlpha(t.text, 0.045));
                 if (sel) cv.strokeRoundRect(x, y, cw, ch, 12, 2, act ? A : withAlpha(A, 0.55));
-                cv.text(p.name, x + 20, y + 48, 30, act ? A : t.text, { font: 'bold' });
+                cv.text(fit(cv, p.name, 30, cw - (p.mine ? 84 : 40), { font: 'bold' }), x + 20, y + 48, 30, act ? A : t.text, { font: 'bold' });
+                if (p.mine) cv.text('MINE', x + cw - 18, y + 30, 13, A, { font: 'bold', spacing: 1.5, align: 'right' });   // from my-patterns.js
                 cv.text(fit(cv, p.description, 17, cw - 40), x + 20, y + 80, 17, t.dim);
                 var used = S.lampsOf(p);
                 S.LAMPS.forEach(function (l, j) {

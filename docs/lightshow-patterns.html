@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LightShow pattern editor</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0d0f12; --panel: #15181d; --panel2: #1b1f25; --line: #262a31; --fg: #e8eaee; --dim: #8e9199;
+  --accent: #81c4ff; --warn: #ffb020; --crit: #ff1f1f; --ok: #2fd27a;
+  --front: #fff6d8; --amber: #ffa31a; --red: #ff2a2a; --white: #f4f7ff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding-block: 24px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+h2 { font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); font-weight: 600; margin: 0 0 10px; }
+p.sub { margin: 0 0 18px; color: var(--dim); max-width: 75ch; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 14px; }
+button, select, input { font: inherit; color: var(--fg); }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 14px; cursor: pointer; font-weight: 600; }
+button:hover { border-color: #3a3f48; }
+button.primary { background: var(--accent); color: #04121f; border-color: var(--accent); }
+button.danger { color: var(--crit); }
+button:disabled { opacity: .4; cursor: default; }
+
+/* pattern picker */
+#pats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.pat { text-align: left; padding: 10px 12px; border-radius: 10px; position: relative; }
+.pat b { display: block; font-size: 15px; }
+.pat span { display: block; color: var(--dim); font-size: 12px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pat.sel { border-color: var(--accent); background: rgba(129, 196, 255, .1); }
+.pat .mine { position: absolute; top: 8px; right: 10px; font-size: 10px; letter-spacing: 1.2px; color: var(--accent); }
+
+/* fields */
+.row { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: end; }
+label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); min-width: 0; }
+label.f input[type=text] { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 16rem; max-width: 100%; }
+label.f input[type=range] { width: 14rem; max-width: 100%; accent-color: var(--accent); }
+label.f output { color: var(--fg); font-weight: 600; }
+select { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+
+/* the car */
+#car { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; }
+.strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.grp { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.grp small { color: var(--dim); font-size: 11px; letter-spacing: 1.4px; }
+.lamp { width: 76px; height: 46px; border-radius: 10px; background: #101318; border: 1px solid var(--line); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px; font-size: 10px; font-weight: 700; letter-spacing: .8px; color: #555b66; transition: background .04s, box-shadow .04s, color .04s; }
+.lamp.on { color: #111; }
+.lamp.on.c-front { background: var(--front); box-shadow: 0 0 22px 4px rgba(255, 246, 216, .55); }
+.lamp.on.c-amber { background: var(--amber); box-shadow: 0 0 22px 4px rgba(255, 163, 26, .55); }
+.lamp.on.c-red { background: var(--red); box-shadow: 0 0 22px 4px rgba(255, 42, 42, .6); color: #fff; }
+.lamp.on.c-white { background: var(--white); box-shadow: 0 0 22px 4px rgba(244, 247, 255, .55); }
+#playbox { display: flex; flex-direction: column; gap: 8px; align-items: stretch; min-width: 12rem; }
+#stats { font-size: 12px; color: var(--dim); }
+#stats b { color: var(--fg); font-weight: 600; }
+
+/* sequencer */
+.gridwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+table.seq { border-collapse: separate; border-spacing: 0; }
+.seq th, .seq td { padding: 0; }
+.seq th.lname { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; font-size: 11px; letter-spacing: 1px; color: var(--dim); padding: 0 12px; white-space: nowrap; height: 32px; border-right: 1px solid var(--line); }
+.seq thead th { font-size: 11px; color: var(--dim); font-weight: 600; height: 30px; min-width: 38px; }
+.seq thead th.lname { height: 30px; }
+.seq thead th .del { display: block; margin: 0 auto; width: 22px; height: 18px; padding: 0; line-height: 14px; font-size: 13px; border-radius: 5px; color: var(--dim); }
+.seq td { text-align: center; }
+.seq td.now, .seq th.now { background: rgba(129, 196, 255, .12); }
+.cell { width: 30px; height: 24px; margin: 4px; padding: 0; border-radius: 6px; background: #101318; border: 1px solid #23272e; display: block; }
+.cell.on.c-front { background: var(--front); border-color: var(--front); }
+.cell.on.c-amber { background: var(--amber); border-color: var(--amber); }
+.cell.on.c-red { background: var(--red); border-color: var(--red); }
+.cell.on.c-white { background: var(--white); border-color: var(--white); }
+.seq tr.rear-first th.lname, .seq tr.rear-first td { border-top: 1px solid var(--line); }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.msg { min-height: 1.5em; margin-top: 8px; font-size: 13px; }
+.msg.warn { color: var(--warn); }
+.msg.ok { color: var(--ok); }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 12px; color: var(--dim); margin-top: 10px; }
+.facts b { color: var(--fg); font-weight: 600; }
+
+/* output */
+pre#out { background: #090b0e; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; margin: 0; max-height: 22rem; }
+textarea#imp { width: 100%; min-height: 6rem; background: #090b0e; border: 1px solid var(--line); border-radius: 10px; color: var(--fg); padding: 10px; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+ol.how { margin: 8px 0 0; padding-left: 1.3rem; color: var(--dim); max-width: 80ch; }
+ol.how li { margin: 2px 0; }
+code { font: 12px ui-monospace, Consolas, monospace; background: #090b0e; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: var(--fg); }
+details summary { cursor: pointer; color: var(--dim); font-size: 13px; }
+@media (max-width: 720px) {
+  #car { grid-template-columns: 1fr; }
+  .lamp { width: 62px; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>LightShow pattern editor</h1>
+<p class="sub">Put your own sequence in place of any of the app's eight patterns. Pick one, switch lamps on per step in the grid, set the timing and watch it play on the simulated car below. Then save the result as <code>apps/lightshow/my-patterns.js</code> and build and install the app as usual; your pattern shows on the Strobe page with a MINE tag.</p>
+
+<section>
+  <h2>1. Pattern to replace</h2>
+  <div id="pats"></div>
+</section>
+
+<section>
+  <h2>2. Name and timing</h2>
+  <div class="row">
+    <label class="f">Name (up to 14 characters)<input type="text" id="name" maxlength="14" autocomplete="off"></label>
+    <label class="f">Description (up to 28)<input type="text" id="desc" maxlength="28" autocomplete="off"></label>
+    <label class="f">Step: <output id="stepO"></output><input type="range" id="step" min="100" max="250" step="10"></label>
+    <label class="f">Flash on: <output id="onO"></output><input type="range" id="on" min="40" max="230" step="10"></label>
+  </div>
+  <div class="facts" id="facts"></div>
+</section>
+
+<section>
+  <h2>3. Sequence</h2>
+  <div class="gridwrap"><table class="seq" id="grid"></table></div>
+  <div class="tools">
+    <button type="button" id="addStep">+ Step</button>
+    <button type="button" id="addDark">+ Dark step</button>
+    <button type="button" id="twice">Repeat all x2</button>
+    <button type="button" id="clear" class="danger">Clear</button>
+    <button type="button" id="reset">Back to the built-in</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <p class="sub" style="margin:8px 0 0">Each column is one step, played left to right and then again from the start. Up to 3 lamps in one step light together; a column with none stays dark for one step. Fog is both front fogs, High is both high beams: the car has no separate left and right for those.</p>
+</section>
+
+<section>
+  <h2>4. Watch it</h2>
+  <div id="car">
+    <div class="strip">
+      <div class="grp"><small>FRONT</small><div class="strip" id="front"></div></div>
+      <div class="grp"><small>REAR</small><div class="strip" id="rear"></div></div>
+    </div>
+    <div id="playbox">
+      <button type="button" class="primary" id="play">Play</button>
+      <label class="f">Speed<select id="speed"></select></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--fg)"><input type="checkbox" id="carTime" checked> Car timing (about 200 ms per light command)</label>
+      <div id="stats">Longest flash <b id="sMax">-</b> &middot; one pass <b id="sPass">-</b></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>5. Your my-patterns.js</h2>
+  <pre id="out"></pre>
+  <div class="tools">
+    <button type="button" class="primary" id="copy">Copy</button>
+    <button type="button" id="save">Save as my-patterns.js</button>
+  </div>
+  <div class="msg" id="outMsg"></div>
+  <ol class="how">
+    <li>Save the file into <code>apps/lightshow/</code>, next to <code>main.js</code>, as <code>my-patterns.js</code>.</li>
+    <li>Build and install the app as usual. The build takes every <code>.js</code> file of the app along.</li>
+    <li>On the car, each pattern you changed has a MINE tag. If the app can't use an entry, it keeps the built-in pattern and shows why on the Strobe page.</li>
+    <li>To go back to the built-in patterns, delete <code>my-patterns.js</code> and install again.</li>
+  </ol>
+  <details style="margin-top:12px">
+    <summary>Load a my-patterns.js you already have</summary>
+    <textarea id="imp" placeholder="Paste the whole file here" spellcheck="false"></textarea>
+    <div class="tools"><button type="button" id="load">Load</button></div>
+  </details>
+</section>
+</main>
+
+<script>
+/* Kept in step with apps/lightshow/strobe.js: the lamps, the built-in patterns, timing and checkPattern. */
+const LAMPS = ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR', 'brake', 'reverse', 'rearFog'];
+const REAR = ['brake', 'reverse', 'rearFog'];
+const LL = { parkL: 'PARK L', indL: 'TURN L', cornL: 'CORNER L', high: 'HIGH', fog: 'FOG', cornR: 'CORNER R', indR: 'TURN R', parkR: 'PARK R', brake: 'BRAKE', reverse: 'REVERSE', rearFog: 'REAR FOG' };
+const COLOR = { parkL: 'front', indL: 'amber', cornL: 'front', high: 'front', fog: 'front', cornR: 'front', indR: 'amber', parkR: 'front', brake: 'red', reverse: 'white', rearFog: 'red' };
+const BUILTIN = [
+  { id: 'whiteout', name: 'Whiteout', description: 'Fog, brake, corners - twice', on: 100, step: 180, seq: ['fog', 'fog', 'brake', 'brake', ['cornL', 'cornR'], ['cornL', 'cornR']] },
+  { id: 'pursuit', name: 'Pursuit', description: 'High beam x4, then the rear', on: 60, step: 120, seq: ['high', 'high', 'high', 'high', 'brake', 'reverse', 'rearFog', null] },
+  { id: 'crossfire', name: 'Crossfire', description: 'Corner lights left / right', on: 100, step: 180, seq: ['cornL', 'cornR'] },
+  { id: 'pingpong', name: 'Ping-Pong', description: 'Turn signals left / right', on: 120, step: 200, seq: ['indL', 'indR'] },
+  { id: 'thunder', name: 'Thunder', description: 'High beam, then fog lights', on: 80, step: 160, seq: ['high', 'fog'] },
+  { id: 'afterburner', name: 'Afterburner', description: 'Brake, reverse, rear fog', on: 100, step: 180, seq: ['brake', 'reverse', 'rearFog'] },
+  { id: 'orbit', name: 'Orbit', description: 'Every lamp around the car', on: 120, step: 160, seq: ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR', 'reverse', 'brake', 'rearFog'] },
+  { id: 'chaos', name: 'Chaos', description: 'A random lamp every step', on: 90, step: 160, seq: 'random' },
+];
+const SPEEDS = [['2x', 0.5], ['1.5x', 0.67], ['1x', 1], ['0.75x', 1.33], ['0.5x', 2]];
+const MAX_MS = 500, MIN_ON_MS = 40, MAX_STEPS = 48, MAX_TOGETHER = 3, PAIR_LEAD_MS = 250, TRANSPORT_MS = 200;
+const STORE = 'lightshow-my-patterns';
+const $ = (id) => document.getElementById(id);
+
+/* edits[id] = { name, description, on, step, cols: [[lamp, ...], ...] } for each pattern you changed */
+let edits = {}, cur = 'pursuit';
+try { const s = JSON.parse(localStorage.getItem(STORE) || '{}'); if (s && typeof s === 'object') edits = s.edits || {}, cur = s.cur || cur; } catch (e) { /* no storage: fine */ }
+if (!BUILTIN.some((p) => p.id === cur)) cur = 'pursuit';
+function persist() { try { localStorage.setItem(STORE, JSON.stringify({ edits, cur })); } catch (e) { /* ignore */ } }
+
+const base = (id) => BUILTIN.find((p) => p.id === id);
+function fromBuiltin(p) {
+  const seq = p.seq === 'random' ? ['high', 'brake', 'fog', 'reverse'] : p.seq;
+  return { name: p.name, description: p.description, on: p.on, step: p.step, cols: seq.map((s) => (s ? [].concat(s) : [])) };
+}
+const ed = () => edits[cur] || fromBuiltin(base(cur));
+function change(fn) {
+  const e = JSON.parse(JSON.stringify(ed()));
+  fn(e);
+  edits[cur] = e;
+  persist(); render();
+}
+
+/* the same rules as checkPattern in strobe.js */
+function toEntry(id, e) {
+  return {
+    replaces: id, name: e.name, description: e.description, on: e.on, step: e.step,
+    seq: e.cols.map((c) => (c.length === 0 ? null : c.length === 1 ? c[0] : c.slice())),
+  };
+}
+function problems(e) {
+  const out = [];
+  if (!e.cols.length) out.push('The sequence needs at least one step.');
+  if (e.cols.length > MAX_STEPS) out.push('At most ' + MAX_STEPS + ' steps.');
+  if (!e.cols.some((c) => c.length)) out.push('No lamps yet: switch some on in the grid.');
+  if (!(e.on >= MIN_ON_MS && e.on <= e.step - 20)) out.push('Flash on must be at least 20 ms shorter than the step.');
+  if (!String(e.name).trim()) out.push('Give it a name.');
+  return out;
+}
+function timing(on, step, k) {
+  const st = Math.min(MAX_MS, Math.round(step * k));
+  let o = Math.round(on * k / 10) * 10;
+  o = Math.max(MIN_ON_MS, Math.min(o, MAX_MS, st - 20));
+  return { on: o, step: st };
+}
+
+/* ---- drawing ---- */
+function renderPats() {
+  $('pats').innerHTML = '';
+  BUILTIN.forEach((p) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pat' + (p.id === cur ? ' sel' : '');
+    const e = edits[p.id];
+    b.innerHTML = (e ? '<i class="mine">MINE</i>' : '') + '<b></b><span></span>';
+    b.querySelector('b').textContent = e ? e.name : p.name;
+    b.querySelector('span').textContent = e ? 'replaces ' + p.name : p.description;
+    b.onclick = () => { stopPlay(); cur = p.id; persist(); render(); };
+    $('pats').appendChild(b);
+  });
+}
+function renderFields(e) {
+  if (document.activeElement !== $('name')) $('name').value = e.name;
+  if (document.activeElement !== $('desc')) $('desc').value = e.description;
+  $('step').value = e.step; $('stepO').textContent = e.step + ' ms';
+  $('on').max = e.step - 20; $('on').value = e.on; $('onO').textContent = e.on + ' ms';
+  const tm = timing(e.on, e.step, 1), groups = e.cols.map((c) => c.length);
+  const longest = Math.min(MAX_MS, tm.on + (Math.max(1, ...groups) - 1) * PAIR_LEAD_MS);
+  const pass = e.cols.reduce((t, c) => t + Math.max(tm.step, c.length * TRANSPORT_MS), 0);
+  $('facts').innerHTML = '';
+  [['Steps', e.cols.length], ['Lamps used', new Set(e.cols.flat()).size + ' of 11'], ['Longest flash at 1x', longest + ' ms'], ['One pass on the car at 1x', (pass / 1000).toFixed(1) + ' s']]
+    .forEach(([k, v]) => { const s = document.createElement('span'); s.innerHTML = k + ': <b></b>'; s.querySelector('b').textContent = v; $('facts').appendChild(s); });
+}
+let nowCol = -1;
+function renderGrid(e) {
+  const t = $('grid');
+  t.innerHTML = '';
+  const head = t.createTHead().insertRow();
+  const corner = document.createElement('th'); corner.className = 'lname'; corner.textContent = 'STEP'; head.appendChild(corner);
+  e.cols.forEach((c, i) => {
+    const th = document.createElement('th');
+    th.className = i === nowCol ? 'now' : '';
+    th.dataset.col = i;
+    th.innerHTML = '<div>' + (i + 1) + '</div>';
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'del'; del.textContent = '×'; del.title = 'Remove step ' + (i + 1);
+    del.onclick = () => change((x) => x.cols.splice(i, 1));
+    th.appendChild(del);
+    head.appendChild(th);
+  });
+  const body = t.createTBody();
+  LAMPS.forEach((l) => {
+    const tr = body.insertRow();
+    if (l === REAR[0]) tr.className = 'rear-first';
+    const th = document.createElement('th'); th.className = 'lname'; th.textContent = LL[l]; tr.appendChild(th);
+    e.cols.forEach((c, i) => {
+      const td = tr.insertCell();
+      if (i === nowCol) td.className = 'now';
+      td.dataset.col = i;
+      const b = document.createElement('button');
+      const on = c.includes(l);
+      b.type = 'button';
+      b.className = 'cell c-' + COLOR[l] + (on ? ' on' : '');
+      b.title = LL[l] + ', step ' + (i + 1);
+      b.setAttribute('aria-pressed', on);
+      b.onclick = () => {
+        if (!on && c.length >= MAX_TOGETHER) { say('At most ' + MAX_TOGETHER + ' lamps in one step: the car takes one command at a time.', 'warn'); return; }
+        change((x) => { const k = x.cols[i].indexOf(l); if (k >= 0) x.cols[i].splice(k, 1); else x.cols[i].push(l); x.cols[i].sort((a, b) => LAMPS.indexOf(a) - LAMPS.indexOf(b)); });
+      };
+      td.appendChild(b);
+    });
+  });
+}
+function renderOut() {
+  const ids = BUILTIN.map((p) => p.id).filter((id) => edits[id]);
+  const list = ids.map((id) => toEntry(id, edits[id]));
+  const one = (x) => '{ ' + Object.keys(x).map((k) => JSON.stringify(k) + ': ' + (Array.isArray(x[k]) ? JSON.stringify(x[k]).replace(/,/g, ', ') : JSON.stringify(x[k]))).join(', ') + ' }';
+  const body = list.length ? '[\n' + list.map((x) => '    ' + one(x)).join(',\n') + ',\n]' : '[]';
+  $('out').textContent = '// LightShow: your own patterns, each in place of a built-in one (made with docs/lightshow-patterns.html)\n'
+    + '// lamps: ' + LAMPS.join(' ') + '; null = a dark step, [a, b] = lit together; on / step in ms at 1x\n'
+    + 'module.exports = ' + body + ';\n';
+  const bad = ids.filter((id) => problems(edits[id]).length).map((id) => edits[id].name);
+  $('outMsg').className = 'msg' + (bad.length ? ' warn' : list.length ? ' ok' : '');
+  $('outMsg').textContent = bad.length ? 'Fix first: ' + bad.join(', ') + ' (the app would skip it and keep the built-in).'
+    : list.length ? list.length + ' pattern' + (list.length > 1 ? 's' : '') + ' of your own.' : 'Nothing changed yet: the app keeps all its built-in patterns.';
+}
+function say(s, cls) { $('msg').className = 'msg ' + (cls || ''); $('msg').textContent = s; }
+function render() {
+  const e = ed();
+  renderPats(); renderFields(e); renderGrid(e); renderOut();
+  const pr = problems(e);
+  if (pr.length) say(pr.join(' '), 'warn');
+  else say(edits[cur] ? 'Saved in this browser.' : 'This is the built-in ' + base(cur).name + (base(cur).seq === 'random' ? ' (random lamps on the car; a starting sequence here)' : '') + '. Change anything to make it yours.', edits[cur] ? 'ok' : '');
+}
+
+/* ---- the car ---- */
+const lampEl = {};
+LAMPS.forEach((l) => {
+  const d = document.createElement('div');
+  d.className = 'lamp c-' + COLOR[l];
+  d.textContent = LL[l];
+  lampEl[l] = d;
+  $(REAR.includes(l) ? 'rear' : 'front').appendChild(d);
+});
+const offAt = {};
+function light(l, ms) {
+  lampEl[l].classList.add('on');
+  const until = performance.now() + ms;
+  offAt[l] = until;
+  setTimeout(() => { if (offAt[l] === until) lampEl[l].classList.remove('on'); }, ms);
+}
+SPEEDS.forEach(([n, v]) => { const o = document.createElement('option'); o.value = v; o.textContent = n; if (v === 1) o.selected = true; $('speed').appendChild(o); });
+
+let gen = 0, playing = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function run(g) {
+  let i = 0, longest = 0, passT = performance.now();
+  while (g === gen) {
+    const e = ed();
+    if (!e.cols.length) { await sleep(200); continue; }
+    if (i % e.cols.length === 0 && i) { $('sPass').textContent = ((performance.now() - passT) / 1000).toFixed(2) + ' s'; passT = performance.now(); }
+    const col = i % e.cols.length, c = e.cols[col];
+    i++;
+    markCol(col);
+    const tm = timing(e.on, e.step, Number($('speed').value)), at = performance.now(), car = $('carTime').checked;
+    for (let k = 0; k < c.length && g === gen; k++) {
+      if (car) await sleep(150 + Math.random() * 100);       // the write travels to the BDC
+      if (g !== gen) break;
+      const ms = Math.min(MAX_MS, tm.on + (car ? (c.length - 1 - k) * PAIR_LEAD_MS : 0));
+      light(c[k], ms);
+      longest = Math.max(longest, ms); $('sMax').textContent = longest + ' ms';
+    }
+    const left = tm.step - (performance.now() - at);
+    if (left > 0 && g === gen) await sleep(left);
+  }
+}
+function startPlay() { playing = true; $('play').textContent = 'Stop'; $('sMax').textContent = '-'; $('sPass').textContent = '-'; run(++gen); }
+function stopPlay() {
+  if (!playing) return;
+  playing = false; gen++; nowCol = -1; $('play').textContent = 'Play';
+  LAMPS.forEach((l) => { offAt[l] = 0; lampEl[l].classList.remove('on'); });
+  markCol(-1);
+}
+function markCol(col) {
+  nowCol = col;
+  document.querySelectorAll('#grid [data-col]').forEach((el) => el.classList.toggle('now', Number(el.dataset.col) === col));
+}
+$('play').onclick = () => (playing ? stopPlay() : startPlay());
+
+/* ---- controls ---- */
+$('name').oninput = () => change((e) => { e.name = $('name').value.replace(/[^\x20-\x7E]/g, '').slice(0, 14); });
+$('desc').oninput = () => change((e) => { e.description = $('desc').value.replace(/[^\x20-\x7E]/g, '').slice(0, 28); });
+$('step').oninput = () => change((e) => { e.step = Number($('step').value); e.on = Math.min(e.on, e.step - 20); });
+$('on').oninput = () => change((e) => { e.on = Number($('on').value); });
+$('addStep').onclick = () => { if (ed().cols.length >= MAX_STEPS) return say('At most ' + MAX_STEPS + ' steps.', 'warn'); change((e) => e.cols.push(e.cols.length ? e.cols[e.cols.length - 1].slice() : ['high'])); };
+$('addDark').onclick = () => { if (ed().cols.length >= MAX_STEPS) return say('At most ' + MAX_STEPS + ' steps.', 'warn'); change((e) => e.cols.push([])); };
+$('twice').onclick = () => { if (ed().cols.length * 2 > MAX_STEPS) return say('Twice would be over ' + MAX_STEPS + ' steps.', 'warn'); change((e) => { e.cols = e.cols.concat(JSON.parse(JSON.stringify(e.cols))); }); };
+$('clear').onclick = () => change((e) => { e.cols = [[]]; });
+$('reset').onclick = () => { delete edits[cur]; persist(); render(); };
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('out').textContent); $('outMsg').className = 'msg ok'; $('outMsg').textContent = 'Copied. Paste it into apps/lightshow/my-patterns.js.'; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($('out')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('outMsg').className = 'msg warn'; $('outMsg').textContent = 'Copy was blocked: the text is selected, press Ctrl+C.'; }
+};
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('out').textContent], { type: 'text/javascript' }));
+  a.download = 'my-patterns.js';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('load').onclick = () => {
+  const txt = $('imp').value, m = txt.match(/module\.exports\s*=\s*(\[[\s\S]*\])\s*;?\s*$/);
+  let list;
+  try { list = JSON.parse((m ? m[1] : txt).replace(/,\s*\]/g, ']')); } catch (e) { $('outMsg').className = 'msg warn'; $('outMsg').textContent = 'That is not a my-patterns.js this page wrote: ' + e.message; return; }
+  if (!Array.isArray(list)) { $('outMsg').className = 'msg warn'; $('outMsg').textContent = 'Expected a list of patterns.'; return; }
+  const got = [];
+  list.forEach((x) => {
+    if (!x || !base(x.replaces) || !Array.isArray(x.seq)) return;
+    edits[x.replaces] = {
+      name: String(x.name || base(x.replaces).name).slice(0, 14), description: String(x.description || '').slice(0, 28),
+      on: Number(x.on) || 100, step: Number(x.step) || 180,
+      cols: x.seq.map((s) => (s ? [].concat(s).filter((l) => LAMPS.includes(l)).slice(0, MAX_TOGETHER) : [])),
+    };
+    got.push(x.replaces);
+  });
+  if (got.length) cur = got[0];
+  persist(); render();
+  $('outMsg').className = 'msg ' + (got.length ? 'ok' : 'warn');
+  $('outMsg').textContent = got.length ? 'Loaded ' + got.length + ' pattern' + (got.length > 1 ? 's' : '') + '.' : 'No patterns found in it.';
+};
+
+render();
+</script>
+</body>
+</html>

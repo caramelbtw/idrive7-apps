@@ -49,7 +49,7 @@ const LAMPS = ['parkL', 'indL', 'cornL', 'high', 'fog', 'cornR', 'indR', 'parkR'
 const LL = { parkL: 'PARK L', indL: 'TURN L', cornL: 'CORNER L', high: 'HIGH', fog: 'FOG', cornR: 'CORNER R', indR: 'TURN R', parkR: 'PARK R', brake: 'BRAKE', reverse: 'REVERSE', rearFog: 'REAR FOG' };
 const PATS = [
   ['Whiteout', 'Fog, brake, corners - twice', 100, 180, ['fog', 'fog', 'brake', 'brake', ['cornL', 'cornR'], ['cornL', 'cornR']]],
-  ['Pursuit', 'High beam bursts of four', 60, 120, ['high', 'high', 'high', 'high', null]],
+  ['Pursuit', 'High beam x4, then the rear', 60, 120, ['high', 'high', 'high', 'high', 'brake', 'reverse', 'rearFog', null]],
   ['Crossfire', 'Corner lights left / right', 100, 180, ['cornL', 'cornR']],
   ['Ping-Pong', 'Turn signals left / right', 120, 200, ['indL', 'indR']],
   ['Thunder', 'High beam, then fog lights', 80, 160, ['high', 'fog']],

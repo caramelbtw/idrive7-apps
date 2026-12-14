@@ -46,7 +46,8 @@ var LAMP_LABEL = {
 var PATTERNS = [
     { id: 'whiteout',    name: 'Whiteout',    description: 'Fog, brake, corners - twice', on: 100, step: 180,
         seq: ['fog', 'fog', 'brake', 'brake', ['cornL', 'cornR'], ['cornL', 'cornR']] },
-    { id: 'pursuit',     name: 'Pursuit',     description: 'High beam bursts of four',    on: 60,  step: 120, seq: ['high', 'high', 'high', 'high', null] },
+    { id: 'pursuit',     name: 'Pursuit',     description: 'High beam x4, then the rear', on: 60,  step: 120,
+        seq: ['high', 'high', 'high', 'high', 'brake', 'reverse', 'rearFog', null] },
     { id: 'crossfire',   name: 'Crossfire',   description: 'Corner lights left / right',  on: 100, step: 180, seq: ['cornL', 'cornR'] },
     { id: 'pingpong',    name: 'Ping-Pong',   description: 'Turn signals left / right',   on: 120, step: 200, seq: ['indL', 'indR'] },
     { id: 'thunder',     name: 'Thunder',     description: 'High beam, then fog lights',  on: 80,  step: 160, seq: ['high', 'fog'] },
@@ -65,6 +66,59 @@ var SPEEDS = [
 ];
 
 var MAX_MS = 500, MIN_ON_MS = 40;
+
+/* Your own patterns: my-patterns.js next to this file (made with docs/lightshow-patterns.html) lists
+ * patterns that each take the place of a built-in one, by its id. Anything it gets wrong is skipped
+ * and logged; the built-in pattern then stays. */
+var MAX_STEPS = 48, MAX_TOGETHER = 3;
+/** One entry of my-patterns.js -> a pattern, or a string saying what is wrong with it. */
+function checkPattern(e) {
+    if (!e || typeof e !== 'object') return 'not an object';
+    var base = PATTERNS.filter(function (p) { return p.id === e.replaces; })[0];
+    if (!base) return 'replaces "' + e.replaces + '": no such pattern';
+    if (!Array.isArray(e.seq) || !e.seq.length || e.seq.length > MAX_STEPS) return 'seq: 1 to ' + MAX_STEPS + ' steps';
+    var seq = [], lit = false;
+    for (var i = 0; i < e.seq.length; i++) {
+        var s = e.seq[i];
+        if (s === null) { seq.push(null); continue; }
+        var group = Array.isArray(s) ? s : [s];
+        if (!group.length || group.length > MAX_TOGETHER) return 'step ' + (i + 1) + ': 1 to ' + MAX_TOGETHER + ' lamps';
+        for (var k = 0; k < group.length; k++) {
+            if (!Object.prototype.hasOwnProperty.call(FN, group[k])) return 'step ' + (i + 1) + ': no lamp "' + group[k] + '"';
+            if (group.indexOf(group[k]) !== k) return 'step ' + (i + 1) + ': ' + group[k] + ' twice';
+        }
+        seq.push(group.length === 1 ? group[0] : group.slice());
+        lit = true;
+    }
+    if (!lit) return 'seq has no lamps';
+    var step = Math.round(Number(e.step)), on = Math.round(Number(e.on));
+    if (!(step >= 100 && step <= 250)) return 'step: 100 to 250 ms';
+    if (!(on >= MIN_ON_MS && on <= step - 20)) return 'on: ' + MIN_ON_MS + ' ms to step - 20';
+    var name = String(e.name || base.name).replace(/[^\x20-\x7E]/g, '').trim().slice(0, 14) || base.name;
+    var desc = String(e.description || '').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 28) || 'Your own sequence';
+    return { id: base.id, name: name, description: desc, on: on, step: step, seq: seq, mine: true };
+}
+/** Puts the entries of a my-patterns list in place of the built-in ones; returns what was skipped. */
+function applyMine(list) {
+    var skipped = [];
+    if (!Array.isArray(list)) return ['my-patterns.js: not a list'];
+    list.forEach(function (e, n) {
+        var p = checkPattern(e);
+        if (typeof p === 'string') { skipped.push('pattern ' + (n + 1) + ': ' + p); return; }
+        PATTERNS[PATTERNS.map(function (q) { return q.id; }).indexOf(p.id)] = p;
+    });
+    return skipped;
+}
+var MINE = { loaded: 0, skipped: [] };
+try {
+    var minePath = require('path').join(__dirname, 'my-patterns.js');
+    if (require('fs').existsSync(minePath)) {
+        MINE.skipped = applyMine(require(minePath));
+        MINE.loaded = PATTERNS.filter(function (p) { return p.mine; }).length;
+    }
+} catch (e) {
+    MINE.skipped = ['my-patterns.js: ' + (e && e.message || e)];
+}
 
 /** A pattern's flash length and step length at speed k (a time multiplier), both capped at MAX_MS. */
 function timing(p, k) {
@@ -277,5 +331,7 @@ module.exports = {
     BRAKE_SIGNAL: BRAKE_SIGNAL,
     flashesOf: flashesOf,
     brakeOf: brakeOf,
+    checkPattern: checkPattern,
+    MINE: MINE,
     Outputs: Outputs,
 };

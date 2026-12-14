@@ -46,3 +46,5 @@ kit/tools/.font-cache/
 /kit/renderd/core
 /apps/zf8hp/data/
 egs-snapshot*.json
+# your own LightShow patterns, made with docs/lightshow-patterns.html
+apps/lightshow/my-patterns.js
