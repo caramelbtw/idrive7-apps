@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="#readiness">Readiness</a> · <a href="#lightshow">LightShow</a> · <a href="#service-history">Service History</a> · <a href="#probe">Probe</a>
+  <a href="#readiness">Readiness</a> · <a href="#lightshow">LightShow</a> · <a href="#service-history">Service History</a> · <a href="#apex-hud">Apex HUD</a> · <a href="#probe">Probe</a>
 </p>
 
 ## Readiness
@@ -74,6 +74,43 @@ byte and refuses every other unit and service.
 <sub>Pictured with a simulated car.</sub>
 
 **[The app's code](apps/servicehistory/)**
+
+## Apex HUD
+
+<p align="center">
+  <img src="docs/screens/apexhud-hud.gif" alt="Apex HUD on the head-up display: a pull through 3rd gear with the rev bar going yellow and red and flashing at the shift point, 4th gear, then the Comfort and Eco Pro pages" width="100%">
+</p>
+
+Your own page on the head-up display, set for each drive mode:
+- **Sport:** a rev bar that ends yellow and red and flashes at your shift point, the gear, and four values.
+- **Comfort:** the time, range and outside temperature.
+- **Eco Pro:** range and fuel use.
+
+Every value can be changed for another: there are 186 to pick from, Apex HUD's own and every car signal and
+engine value of Live Data, oil pressure included. Tap a value on the head unit to pick its replacement. US units by
+default; metric and UK with one setting, or each unit on its own.
+
+It stays above BMW's speed and the navigation arrow and leaves the cluster alone, so Waze on the cluster keeps
+working. It also warns of a hot or cold engine. It only reads from the car.
+
+**Not yet tried on a car.** It needs the HUD client from [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps)
+(MPL-2.0), copied in before building.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screens/apexhud-1-page.png" alt="The head unit page: the HUD as it shows now, and its status"><br><b>On the head unit</b>: the HUD as it shows now, with oil pressure and knock retard picked; tap a value to change it</td>
+<td width="50%"><img src="docs/screens/apexhud-3-picker.png" alt="Picking a value: the Engine: Oil group, Oil pressure chosen"><br><b>Pick a value</b>: by group (Car, Engine: Oil, Engine: Fuel ...), with what each reads now</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screens/apexhud-hud-sport-hot.png" alt="A hot engine: a flashing banner over the top"><br><b>Hot engine</b>: oil or coolant over your limit, a flashing banner</td>
+<td width="50%"><img src="docs/screens/apexhud-hud-grid.png" alt="The calibration grid"><br><b>Calibration grid</b>: to move the page until all four edges show</td>
+</tr>
+</table>
+
+<sub>Pictured with a simulated car. On the HUD pictures, the speed, limit sign and turn arrow at the bottom are
+stand-ins for what BMW and Waze draw there.</sub>
+
+**[More about Apex HUD](apps/apexhud/README.md)**
 
 ## Probe
 
