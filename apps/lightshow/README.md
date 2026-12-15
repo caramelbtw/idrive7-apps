@@ -94,6 +94,10 @@ diagnostic session times out (a few seconds). The car refuses a code that uses a
 
 Codes with outputs are longer (8 to 80 characters). Codes without outputs are the same as before.
 
+**ENTER CODE** under the QR code on Custom types a code in on the car itself, with no phone connection: make
+the code on the pattern page below, then tap it in on the head unit's keyboard and **APPLY**. It checks the
+code as you type and puts the pattern in its slot, the same as Send to car.
+
 Without the car the same page works in any browser and only makes codes:
 **[open the pattern page](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-patterns.html)**
 ([docs/lightshow-patterns.html](../../docs/lightshow-patterns.html), written by `node apps/lightshow/phone_page.js`).

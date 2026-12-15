@@ -74,6 +74,7 @@ mgu.run({
         var lit = {};                    // lamp -> lit until (ms)
         var manualPage = 0, namesPage = 0, lastPage = 0;
         var guardTap = 0;              // first tap of a double tap on the guards value
+        var kb = null;                 // code keyboard on Custom: { text, error }
 
         var strober = new S.Strober(diagLink, log);
         var outputs = new S.Outputs(diagLink, log);
@@ -501,9 +502,59 @@ mgu.run({
                 for (var mx = 0; mx < m.size; mx++) if (m.dark(mx, my)) cv.fillRect(ox + (mx + 4) * px, oy + (my + 4) * px, px, px, '#000000');
             }
         }
+        /* the code keyboard: type a code made on the pattern page (docs/lightshow-patterns.html) on the car */
+        var CODE_KEYS = ['1234567890', 'QWERTYP', 'ASDFGHJK', 'ZXCVBNM'];     // code.js ALPHABET: no I L O U
+        var CODE_MAX = 80;
+        function typeCode(k) {
+            if (!kb) return;
+            if (k === 'back') kb.text = kb.text.slice(0, -1);
+            else if (k === 'clear') kb.text = '';
+            else if (kb.text.length < CODE_MAX) kb.text += k;
+            kb.error = '';
+            changed();
+        }
+        function applyTyped() {
+            if (!kb) return;
+            var r = applyCode(kb.text);
+            if (r.ok) kb = null; else kb.error = r.error;
+            changed();
+        }
+        function drawCodeKeyboard(cv, t) {
+            var A = accentOf(t), text = kb.text, d = PatternCode.decode(text);
+            label(cv, t, 'ENTER A PATTERN CODE', X0, 74);
+            // the code in groups of 4, 10 groups a line (codes are up to 80 characters)
+            cv.roundRect(X0, 86, 1140, 92, 12, withAlpha(t.text, 0.08));
+            cv.strokeRoundRect(X0, 86, 1140, 92, 12, 2, t.sel || A);
+            var groups = text.replace(/(.{4})(?=.)/g, '$1 ').split(' '), lines = [groups.slice(0, 10).join(' '), groups.slice(10).join(' ')];
+            var opt = { font: 'bold', spacing: 2 };
+            lines.forEach(function (s, i) { if (s) cv.text(s, X0 + 22, 122 + i * 38, 28, t.text, opt); });
+            var last = lines[1] ? 1 : 0;
+            cv.fillRect(X0 + 22 + cv.textWidth(lines[last], 28, opt) + 4, 98 + last * 38, 3, 32, A);
+            var st = kb.error ? [kb.error, t.warn]
+                : !text ? ['Type the code from the pattern page (lightshow-patterns.html)', t.dim]
+                : d.ok ? [base(d.slot).name + ': ' + d.seq.length + (d.seq.length === 1 ? ' step' : ' steps') + ' - ready to apply', '#2fd27a']
+                : d.short ? [text.length + ' characters - keep typing', t.dim]
+                : ['Check the code: ' + d.error, t.warn];
+            cv.text(fit(cv, st[0], 19, 1140), X0, 206, 19, st[1]);
+            button(cv, t, X0 + 1160, 86, 196, 92, 'CANCEL', 'ghost', 19, function () { kb = null; changed(); });
+            button(cv, t, X0 + 1372, 86, XW - 1372, 92, 'APPLY', d.ok ? 'primary' : 'off', 21, applyTyped);
+            var kw = 120, kh = 52, kg = 10, gy = 222, step = kh + 8;
+            CODE_KEYS.forEach(function (row, r) {
+                row.split('').forEach(function (c, i) {
+                    button(cv, t, X0 + i * (kw + kg), gy + r * step, kw, kh, c, 'ghost', 24, function () { typeCode(c); });
+                });
+            });
+            button(cv, t, X0 + 8 * (kw + kg), gy + step, kw * 2 + kg, kh, 'DELETE', 'ghost', 18, function () { typeCode('back'); });
+            button(cv, t, X0 + 8 * (kw + kg), gy + 3 * step, kw * 2 + kg, kh, 'CLEAR', text ? 'ghost' : 'off', 18, function () { typeCode('clear'); });
+        }
+        function base(id) { return S.BUILTIN.filter(function (p) { return p.id === id; })[0] || { name: id }; }
+
         function drawCustom(cv, t) {
+            if (kb) { drawCodeKeyboard(cv, t); return; }
             var A = accentOf(t), qx = X0, qy = 88, box = 300, tx = X0 + 330;
             label(cv, t, 'PHONE ACCESS', X0, 74);
+            // without a phone connection: type a code made on the pattern page
+            button(cv, t, qx, qy + box + 14, box, 52, 'ENTER CODE', 'ghost', 18, function () { kb = { text: '', error: '' }; note = ''; changed(); });
             if (phone.on) {
                 drawQr(cv, qx, qy, box, phone.url);
                 cv.text('Scan with your phone', tx, 118, 26, t.text, { font: 'bold' });
@@ -659,7 +710,7 @@ mgu.run({
             tap(g.x - 8, g.y - 4, g.s + 16, g.s + 4, function () {
                 stopPreview();
                 if (page === SETUP) { page = lastPage; } else { lastPage = page; page = SETUP; }
-                taps = []; note = ''; changed();
+                taps = []; note = ''; kb = null; changed();
             });
         }
 
@@ -691,7 +742,7 @@ mgu.run({
             if (i === page) return;
             stopPreview();
             if (i !== 0 && strober.running) stopStrobe();
-            page = i; note = ''; taps = []; changed();
+            page = i; note = ''; taps = []; kb = null; changed();
         });
         ui.onClick('BTN_REFRESH', function () {
             stopAll();

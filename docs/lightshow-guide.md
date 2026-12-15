@@ -146,6 +146,8 @@ timing and every step. Built-in patterns come out at 8 to 19 characters; a patte
 - The last two characters are a check: a wrong or swapped character is refused rather than playing the wrong lamps.
 - Codes also work without the car. The [pattern page](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-patterns.html)
   works in any browser: make a pattern there, copy its code, and open it on the phone page in the car later.
+- **Without phone access:** on the car's **Custom** page tap **ENTER CODE** (under the QR code), type the code on
+  the head unit's keyboard and tap **APPLY**. It says whether the code is complete and right as you type.
 
 ## Single lights (Manual)
 
