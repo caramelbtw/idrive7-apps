@@ -1,0 +1,45 @@
+<!-- accent: #ffd60a -->
+<defs>
+  <linearGradient id="a-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2430"/><stop offset="0.55" stop-color="#0b1018"/><stop offset="1" stop-color="#05070a"/></linearGradient>
+  <linearGradient id="a-frame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f7fa"/><stop offset="0.25" stop-color="#b9c2cc"/><stop offset="0.55" stop-color="#4f5862"/><stop offset="0.8" stop-color="#2a3038"/><stop offset="1" stop-color="#8e98a2"/></linearGradient>
+  <linearGradient id="a-line" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.45" stop-color="#ffffff"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.35"/></linearGradient>
+  <linearGradient id="a-white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d2dc"/></linearGradient>
+  <linearGradient id="a-yellow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2a8"/><stop offset="0.4" stop-color="#ffd60a"/><stop offset="1" stop-color="#b89200"/></linearGradient>
+  <linearGradient id="a-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb3a8"/><stop offset="0.4" stop-color="#ff3b30"/><stop offset="1" stop-color="#a3140c"/></linearGradient>
+  <radialGradient id="a-apex" cx="0.45" cy="0.4" r="0.6"><stop offset="0" stop-color="#ffffff"/><stop offset="0.35" stop-color="#ffd60a"/><stop offset="1" stop-color="#c78a00"/></radialGradient>
+  <linearGradient id="a-gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+  <filter id="a-blur" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="4"/></filter>
+  <filter id="a-blur2" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2"/></filter>
+  <clipPath id="a-clip"><path d="M22 30 Q70 20 118 30 L128 106 Q70 118 12 106 Z"/></clipPath>
+</defs>
+<!-- the windshield: a frame, dark glass -->
+<path d="M18 26 Q70 15 122 26 L133 109 Q70 122 7 109 Z" fill="url(#a-frame)"/>
+<path d="M22 30 Q70 20 118 30 L128 106 Q70 118 12 106 Z" fill="url(#a-glass)"/>
+<g clip-path="url(#a-clip)">
+  <!-- the road ahead, and the racing line through the apex -->
+  <path d="M-4 120 C30 104 44 70 70 68 C96 66 112 92 146 104" fill="none" stroke="#3a4450" stroke-width="20" stroke-linecap="round" opacity="0.55"/>
+  <path d="M-4 120 C30 104 44 70 70 68 C96 66 112 92 146 104" fill="none" stroke="#ffd60a" stroke-width="5" filter="url(#a-blur2)" opacity="0.6"/>
+  <path d="M-4 120 C30 104 44 70 70 68 C96 66 112 92 146 104" fill="none" stroke="url(#a-line)" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- reflection over the glass -->
+  <path d="M22 30 Q70 20 118 30 L120 48 Q70 40 20 48 Z" fill="url(#a-gloss)"/>
+</g>
+<!-- the projected rev bar: white, then yellow, then red -->
+<g>
+  <rect x="26" y="40" width="88" height="12" rx="3" fill="#ffd60a" filter="url(#a-blur)" opacity="0.28"/>
+  <rect x="27" y="41" width="9" height="10" rx="2" fill="url(#a-white)"/>
+  <rect x="38.5" y="41" width="9" height="10" rx="2" fill="url(#a-white)"/>
+  <rect x="50" y="41" width="9" height="10" rx="2" fill="url(#a-white)"/>
+  <rect x="61.5" y="41" width="9" height="10" rx="2" fill="url(#a-white)"/>
+  <rect x="73" y="41" width="9" height="10" rx="2" fill="url(#a-white)"/>
+  <rect x="84.5" y="41" width="9" height="10" rx="2" fill="#ffd60a" filter="url(#a-blur2)" opacity="0.8"/>
+  <rect x="84.5" y="41" width="9" height="10" rx="2" fill="url(#a-yellow)"/>
+  <rect x="96" y="41" width="9" height="10" rx="2" fill="#ffd60a" filter="url(#a-blur2)" opacity="0.8"/>
+  <rect x="96" y="41" width="9" height="10" rx="2" fill="url(#a-yellow)"/>
+  <rect x="107.5" y="41" width="9" height="10" rx="2" fill="#ff3b30" filter="url(#a-blur2)" opacity="0.8"/>
+  <rect x="107.5" y="41" width="9" height="10" rx="2" fill="url(#a-red)"/>
+</g>
+<!-- the apex -->
+<circle cx="70" cy="68" r="11" fill="#ffd60a" filter="url(#a-blur)" opacity="0.9"/>
+<circle cx="70" cy="68" r="6.5" fill="#06080b" stroke="#4a5058" stroke-width="1.2"/>
+<circle cx="70" cy="68" r="5" fill="url(#a-apex)"/>
+<ellipse cx="68.6" cy="66.2" rx="1.8" ry="1.2" fill="#ffffff" opacity="0.9"/>
