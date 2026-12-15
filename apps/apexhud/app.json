@@ -1,0 +1,562 @@
+{
+  "id": "apexhud",
+  "title": "Apex HUD",
+  "description": "Your own head-up display: rev bar, gear, temperatures, boost, range and fuel use per drive mode, in US or metric units",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OAB2",
+  "iconGlyph": "Apex",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "config": {
+    "socketPath": "/dev/shm/cluster-render/render.sock",
+    "hudArea": [
+      124,
+      100,
+      552,
+      280
+    ],
+    "dme": 18
+  },
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs",
+      "statusEngineStatus": "rs",
+      "datenFahrdynamiksensorErweitert": "rs",
+      "statusHandBrake": "rs",
+      "statusBattery2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "_optional": "sideways and forward g",
+      "statusLongitudinalAccelerationMassCenter": "rs",
+      "statusLateralAccelerationMassCenter": "rs",
+      "statusInjectionVolume": "rs",
+      "statusPushButtonMSA2": "rs",
+      "statusYawVelocityVehicle": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs",
+      "statusOilDipstick2": "rs",
+      "statusVehicleMass": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s",
+      "Range": "s"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "_optional": "drive mode, boost and torque",
+      "statusFESVehicleDynamicSwitchHMI": "rs",
+      "statusSwitchDriveDynamicSport2": "rs",
+      "statusActualValueTorque2": "rs",
+      "statusVehicleDynamicEngine": "rs",
+      "statusVehicleDynamicEngineMaxValue": "rs"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "range",
+      "statusRangeTankStatus": "rs",
+      "statusBordcomputerAverage": "rs",
+      "statusBordcomputerTravelData": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    },
+    "de.bmw.powertrain.AcceleratorPedal": {
+      "AngleAcceleratorPedal": "s",
+      "_optional": "values a HUD slot may show"
+    },
+    "de.bmw.chassis.SteeringAngle": {
+      "ActualSteeringAngleDriver": "s",
+      "actualSteeringAngleDriverNoCRC": "s",
+      "_optional": "values a HUD slot may show"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "ExteriorTemperature": "s",
+      "_optional": "values a HUD slot may show"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "statusTyrePressure": "rs",
+      "statusTyreTemperature": "rs",
+      "statusTargetTyrePressure": "rs",
+      "_optional": "values a HUD slot may show"
+    },
+    "de.bmw.powertrain.Powertrain": {
+      "ActualValueRPMWheel": "s",
+      "_optional": "values a HUD slot may show"
+    },
+    "de.bmw.chassis.VehicleModel": {
+      "LaneSlope": "s",
+      "MassVehicle": "s",
+      "_optional": "values a HUD slot may show"
+    },
+    "de.bmw.chassis.VehicleStabilizationManagement": {
+      "StabilizationManagement": "s",
+      "_optional": "values a HUD slot may show"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Apex HUD",
+      "buttons": [
+        [
+          "BTN_MODE",
+          "Preview mode"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "hud",
+      "label": "Head-up display",
+      "type": "choice",
+      "default": "on",
+      "options": [["on", "On"], ["grid", "Calibration grid"], ["off", "Off (BMW's own)"]]
+    },
+    {
+      "key": "hudTheme",
+      "label": "HUD look",
+      "type": "choice",
+      "default": "m",
+      "options": [["m", "M (white, blue, red)"], ["aviation", "Aviation (green)"], ["minimal", "Minimal (white)"]]
+    },
+    {
+      "key": "units",
+      "label": "Units",
+      "type": "choice",
+      "default": "us",
+      "options": [["us", "US (°F, psi, mph, MPG)"], ["metric", "Metric (°C, bar, km/h, L/100 km)"], ["uk", "UK (°C, psi, mph, MPG UK)"]]
+    },
+    {
+      "key": "tempUnit",
+      "group": "Units, one by one",
+      "label": "Temperature",
+      "type": "choice",
+      "default": "f",
+      "options": [["f", "°F"], ["c", "°C"]]
+    },
+    {
+      "key": "pressUnit",
+      "group": "Units, one by one",
+      "label": "Boost",
+      "type": "choice",
+      "default": "psi",
+      "options": [["psi", "psi"], ["bar", "bar"], ["kpa", "kPa"]]
+    },
+    {
+      "key": "distUnit",
+      "group": "Units, one by one",
+      "label": "Distance",
+      "type": "choice",
+      "default": "mi",
+      "options": [["mi", "miles"], ["km", "km"]]
+    },
+    {
+      "key": "fuelUnit",
+      "group": "Units, one by one",
+      "label": "Fuel use",
+      "type": "choice",
+      "default": "mpg",
+      "options": [["mpg", "MPG (US)"], ["mpguk", "MPG (UK)"], ["l100", "L/100 km"], ["kml", "km/L"]]
+    },
+    {
+      "key": "torqueUnit",
+      "group": "Units, one by one",
+      "label": "Torque",
+      "type": "choice",
+      "default": "lbft",
+      "options": [["lbft", "lb-ft"], ["nm", "Nm"]]
+    },
+    {
+      "key": "powerUnit",
+      "group": "Units, one by one",
+      "label": "Power",
+      "type": "choice",
+      "default": "hp",
+      "options": [["hp", "hp"], ["kw", "kW"], ["ps", "PS"]]
+    },
+    {
+      "key": "clock",
+      "group": "Units, one by one",
+      "label": "Clock",
+      "type": "choice",
+      "default": "12",
+      "options": [["12", "12 hour"], ["24", "24 hour"]]
+    },
+    {
+      "key": "sportShow",
+      "group": "Sport",
+      "label": "Show in Sport",
+      "type": "choice",
+      "default": "sport",
+      "options": [["sport", "Sport screen"], ["comfort", "Comfort screen"], ["eco", "Eco Pro screen"], ["off", "Nothing"]]
+    },
+    {
+      "key": "sportRev",
+      "group": "Sport",
+      "label": "Rev bar",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "sportGear",
+      "group": "Sport",
+      "label": "Gear",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "sportL1",
+      "group": "Sport",
+      "label": "Left, top",
+      "type": "choice",
+      "default": "oil",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "sportL2",
+      "group": "Sport",
+      "label": "Left, bottom",
+      "type": "choice",
+      "default": "boost",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "sportR1",
+      "group": "Sport",
+      "label": "Right, top",
+      "type": "choice",
+      "default": "coolant",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "sportR2",
+      "group": "Sport",
+      "label": "Right, bottom",
+      "type": "choice",
+      "default": "glat",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "comfortShow",
+      "group": "Comfort",
+      "label": "Show in Comfort",
+      "type": "choice",
+      "default": "comfort",
+      "options": [["comfort", "Comfort screen"], ["sport", "Sport screen"], ["eco", "Eco Pro screen"], ["off", "Nothing"]]
+    },
+    {
+      "key": "comfort1",
+      "group": "Comfort",
+      "label": "Line 1 (large)",
+      "type": "choice",
+      "default": "time",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "comfort2",
+      "group": "Comfort",
+      "label": "Line 2",
+      "type": "choice",
+      "default": "range",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "comfort3",
+      "group": "Comfort",
+      "label": "Line 3",
+      "type": "choice",
+      "default": "outside",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "ecoShow",
+      "group": "Eco Pro",
+      "label": "Show in Eco Pro",
+      "type": "choice",
+      "default": "eco",
+      "options": [["eco", "Eco Pro screen"], ["comfort", "Comfort screen"], ["sport", "Sport screen"], ["off", "Nothing"]]
+    },
+    {
+      "key": "ecoBig",
+      "group": "Eco Pro",
+      "label": "Large value",
+      "type": "choice",
+      "default": "range",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "eco1",
+      "group": "Eco Pro",
+      "label": "Right, top",
+      "type": "choice",
+      "default": "fuelnow",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "eco2",
+      "group": "Eco Pro",
+      "label": "Right, bottom",
+      "type": "choice",
+      "default": "tripavg",
+      "options": [["oil", "Oil temp"], ["coolant", "Coolant temp"], ["boost", "Boost"], ["glat", "Sideways g"], ["glong", "Forward g"], ["torque", "Torque"], ["power", "Power"], ["rpm", "rpm"], ["fuelnow", "Fuel use now"], ["tripavg", "Trip average"], ["range", "Range"], ["outside", "Outside temp"], ["time", "Time"], ["dme.oil-pressure", "Engine: Oil · Oil pressure"], ["dme.engine-oil-in-the-sump", "Engine: Temperatures · Engine oil in the sump"], ["dme.oil-level-above-minimum", "Engine: Oil · Oil level above minimum"], ["dme.intake-air", "Engine: Temperatures · Intake air"], ["dme.charge-air-before-throttle", "Engine: Temperatures · Charge air before throttle"], ["dme.gearbox", "Engine: Temperatures · Gearbox"], ["dme.exhaust-after-catalyst-model", "Engine: Temperatures · Exhaust after catalyst (model)"], ["dme.boost", "Engine: Boost and air · Boost"], ["dme.boost-target-absolute", "Engine: Boost and air · Boost target (absolute)"], ["dme.high-pressure-fuel-rail", "Engine: Fuel · High pressure fuel (rail)"], ["dme.low-pressure-fuel", "Engine: Fuel · Low pressure fuel"], ["dme.ethanol-in-the-fuel", "Engine: Fuel · Ethanol in the fuel"], ["dme.lambda", "Engine: Mixture and injectors · Lambda"], ["dme.knock-control-retard-mean", "Engine: Ignition and knock · Knock control retard (mean)"], ["dme.ignition-angle", "Engine: Ignition and knock · Ignition angle"], ["dme.throttle", "Engine: Engine · Throttle"], ["dme.engine-load", "Engine: Engine · Engine load"], ["dme.air-mass-flow", "Engine: Boost and air · Air mass flow"], ["dme.wastegate-position-0-closed", "Engine: Boost and air · Wastegate position (0 = closed)"], ["dme.fuel-quality-adapted", "Engine: Fuel quality · Fuel quality (adapted)"], ["dme.battery-voltage", "Engine: 12 V · Battery voltage"], ["sig.pedal", "Car: Engine · Accelerator pedal"], ["sig.tank", "Car: Fuel and trip · Fuel in the tank"], ["sig.steer", "Car: Driving · Steering wheel angle"], ["sig.yaw", "Car: Driving · Yaw rate"], ["sig.avgCons1", "Car: Fuel and trip · Average consumption, trip 1"], ["sig.pFL", "Car: Tyres · Tyre pressure, front left"], ["sig.pFR", "Car: Tyres · Tyre pressure, front right"], ["sig.pRL", "Car: Tyres · Tyre pressure, rear left"], ["sig.pRR", "Car: Tyres · Tyre pressure, rear right"], ["off", "Nothing"]]
+    },
+    {
+      "key": "redline",
+      "group": "Engine and warnings",
+      "label": "Redline",
+      "type": "number",
+      "default": 7000,
+      "unit": "rpm",
+      "steps": [
+        4500,
+        5000,
+        5500,
+        6000,
+        6500,
+        6800,
+        7000,
+        7200,
+        7500,
+        8000
+      ]
+    },
+    {
+      "key": "shiftBefore",
+      "group": "Engine and warnings",
+      "label": "Shift light before redline",
+      "type": "number",
+      "default": 300,
+      "unit": "rpm",
+      "steps": [
+        0,
+        100,
+        200,
+        300,
+        400,
+        500,
+        700,
+        1000
+      ]
+    },
+    {
+      "key": "warnings",
+      "group": "Engine and warnings",
+      "label": "Hot engine warning",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "oilHot",
+      "group": "Engine and warnings",
+      "label": "Oil too hot from",
+      "type": "number",
+      "default": 130,
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "steps": [
+        115,
+        120,
+        125,
+        130,
+        135,
+        140,
+        145
+      ],
+      "when": {
+        "warnings": true
+      }
+    },
+    {
+      "key": "coolHot",
+      "group": "Engine and warnings",
+      "label": "Coolant too hot from",
+      "type": "number",
+      "default": 118,
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "steps": [
+        105,
+        110,
+        113,
+        115,
+        118,
+        120,
+        125
+      ],
+      "when": {
+        "warnings": true
+      }
+    },
+    {
+      "key": "coldWarn",
+      "group": "Engine and warnings",
+      "label": "Cold engine note",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "coldOil",
+      "group": "Engine and warnings",
+      "label": "Cold until oil reaches",
+      "type": "number",
+      "default": 70,
+      "unit": "°C",
+      "unitBy": "tempUnit",
+      "units": {
+        "f": {
+          "unit": "°F",
+          "mul": 1.8,
+          "add": 32
+        }
+      },
+      "steps": [
+        50,
+        60,
+        70,
+        80,
+        90
+      ],
+      "when": {
+        "coldWarn": true
+      }
+    },
+    {
+      "key": "coldLimit",
+      "group": "Engine and warnings",
+      "label": "Cold engine rev limit",
+      "type": "number",
+      "default": 4500,
+      "unit": "rpm",
+      "steps": [
+        3000,
+        3500,
+        4000,
+        4500,
+        5000
+      ],
+      "when": {
+        "coldWarn": true
+      }
+    },
+    {
+      "key": "diag",
+      "group": "Engine and warnings",
+      "label": "Read fuel use and outside temperature (diagnostics)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "tz",
+      "group": "HUD position and clock",
+      "label": "Time zone",
+      "type": "choice",
+      "default": "hu",
+      "options": [["hu", "Head unit's clock"], ["-10", "GMT-10 (Hawaii)"], ["-9", "GMT-9 (Alaska)"], ["-8", "GMT-8 (Pacific)"], ["-7", "GMT-7 (Mountain)"], ["-6", "GMT-6 (Central)"], ["-5", "GMT-5 (Eastern)"], ["-4", "GMT-4 (Atlantic)"], ["0", "GMT"], ["1", "GMT+1"], ["2", "GMT+2"], ["3", "GMT+3"], ["8", "GMT+8"], ["9", "GMT+9"], ["10", "GMT+10"]]
+    },
+    {
+      "key": "hudX",
+      "group": "HUD position and clock",
+      "label": "Move left / right",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -40,
+        -32,
+        -24,
+        -16,
+        -8,
+        0,
+        8,
+        16,
+        24,
+        32,
+        40
+      ]
+    },
+    {
+      "key": "hudY",
+      "group": "HUD position and clock",
+      "label": "Move up / down",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -40,
+        -32,
+        -24,
+        -16,
+        -8,
+        0,
+        8,
+        16,
+        24,
+        32,
+        40
+      ]
+    },
+    {
+      "key": "demo",
+      "label": "Demo data",
+      "type": "choice",
+      "default": "auto",
+      "options": [["auto", "Auto (until the car answers)"], ["on", "Always"], ["off", "Never"]]
+    },
+    {
+      "key": "theme",
+      "label": "Colour theme",
+      "type": "choice",
+      "default": "m_tricolour",
+      "hidden": true,
+      "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]
+    },
+    {
+      "key": "layout",
+      "label": "Screen layout",
+      "type": "choice",
+      "default": "full",
+      "options": [["full", "Full screen"], ["standard", "Standard"]]
+    },
+    {
+      "key": "renderer",
+      "label": "Renderer",
+      "type": "choice",
+      "default": "auto",
+      "options": [["auto", "GPU 60 fps (default)"], ["software", "Software"]]
+    }
+  ]
+}

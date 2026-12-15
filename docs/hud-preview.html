@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apex HUD - layout preview (fake data)</title>
+<style>
+  :root { --bg:#0d0f12; --panel:#15181d; --line:#2a2f37; --text:#e6e8eb; --dim:#8a919b; --ok:#3ccf6e; --bad:#ff4d4d; --warn:#ffb020; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding:18px 24px 8px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:0 0 8px; color:var(--text); }
+  .sub { color:var(--dim); }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; padding:8px 24px 16px; align-items:center; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button.on { border-color:#5a8dee; background:#1c2a44; }
+  label { color:var(--dim); display:flex; gap:6px; align-items:center; margin-left:8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(520px, 1fr)); gap:16px; padding:0 24px 24px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card svg { width:100%; height:auto; display:block; border-radius:6px; }
+  .verdict { margin-top:8px; font-size:13px; }
+  .verdict .ok { color:var(--ok); } .verdict .bad { color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { border-bottom:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+  th { color:var(--dim); font-weight:600; }
+  section { padding:0 24px 24px; }
+  .note { color:var(--dim); font-size:13px; max-width:1100px; }
+  .tag { display:inline-block; padding:1px 6px; border-radius:4px; font-size:12px; }
+  .tag.ok { background:#13331f; color:var(--ok); } .tag.bad { background:#3a1616; color:var(--bad); } .tag.warn { background:#3a2c10; color:var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Apex HUD: layout preview</h1>
+  <div class="sub">Fake data. HUD canvas 800×480 with the visible area 124,100 552×280 (EVAHUD's calibration, one car). Every reserved zone is an estimate to check on the car with a calibration grid.</div>
+</header>
+<div class="bar">
+  <span class="sub">Theme:</span>
+  <button data-theme="m" class="on">M</button>
+  <button data-theme="aviation">Aviation</button>
+  <button data-theme="minimal">Minimal</button>
+  <label><input type="checkbox" id="zones" checked> show zones and boxes</label>
+</div>
+<div class="grid" id="grid"></div>
+<section>
+  <h2>Collision check</h2>
+  <table id="checks"><thead><tr><th>Screen</th><th>Element</th><th>Inside visible area</th><th>vs BMW speed + limit</th><th>vs nav guidance (Waze / BMW)</th><th>vs other elements</th></tr></thead><tbody></tbody></table>
+</section>
+<section>
+  <h2>Cluster with Waze</h2>
+  <div class="card" style="max-width:1100px"><svg id="cluster" viewBox="0 0 1920 720"></svg></div>
+  <div class="note" id="clusternote"></div>
+</section>
+<section>
+  <h2>What this can't tell you</h2>
+  <ul class="note">
+    <li>Where BMW draws the Waze / Android Auto / CarPlay turn arrow on the HUD is not known in any source found. It is assumed here to share the bottom row with the speed (mirrored on the right), and the layouts keep the whole bottom row (y ≥ 308) free so it fits wherever it lands in that row.</li>
+    <li>BMW's media and list pop-ups (HUD slot 0x322) are not a collision: the app hides its layers while one shows and comes back 1.5 s after.</li>
+    <li>The cluster map area's exact position is not given as a number in EVAHUD; the map box below is drawn from its 1088×480 size, centred. Approximate.</li>
+  </ul>
+</section>
+
+<script>
+const VIS = { x:124, y:100, w:552, h:280 };
+const ZONES = [
+  { id:'bmw',  label:'BMW speed + limit sign', x:132, y:316, w:216, h:66, src:'EVAHUD BMW_ZONE (estimate)' },
+  { id:'nav',  label:'Nav guidance: Waze / BMW turn arrow (assumed)', x:452, y:316, w:216, h:66, src:'assumed, mirrored; unknown on the car' },
+];
+const THEMES = {
+  m:        { fg:'#ffffff', dim:'#9aa3ad', acc:'#3d8bff', hot:'#ff3b30', warn:'#ffb020', seg:'#2b3340', font:'"Segoe UI", "Helvetica Neue", Arial, sans-serif' },
+  aviation: { fg:'#5dff8f', dim:'#2f9a55', acc:'#5dff8f', hot:'#ffe45d', warn:'#ffe45d', seg:'#16391f', font:'Consolas, "Courier New", monospace' },
+  minimal:  { fg:'#ffffff', dim:'#a6a6a6', acc:'#ffffff', hot:'#ffffff', warn:'#ffffff', seg:'#333333', font:'"Segoe UI Light", "Segoe UI", Arial, sans-serif' },
+};
+let theme = 'm', showZones = true;
+
+// Fake car
+const CAR = { rpm:6350, redline:7000, shift:6700, gear:'3', oil:104, cool:92, boost:1.4, g:0.82,
+              time:'14:32', range:412, outside:6, lph:6.8, trip:7.4, coldOil:58, coldLimit:4500 };
+
+function txt(x, y, s, size, fill, anchor, weight, T) {
+  return `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" text-anchor="${anchor||'start'}" font-weight="${weight||400}" font-family='${T.font}'>${s}</text>`;
+}
+function stat(label, value, unit, r, T, align) {
+  const ax = align === 'end' ? r.x + r.w : r.x, an = align === 'end' ? 'end' : 'start';
+  return txt(ax, r.y + 16, label, 15, T.dim, an, 600, T) + txt(ax, r.y + r.h - 6, value + `<tspan font-size="18" fill="${T.dim}"> ${unit}</tspan>`, 36, T.fg, an, 600, T);
+}
+function revbar(r, T) {
+  const n = 24, gap = 4, sw = (r.w - gap * (n - 1)) / n; let s = '';
+  for (let i = 0; i < n; i++) {
+    const at = (i + 1) / n * CAR.redline, lit = at <= CAR.rpm;
+    let c = T.fg; if (at > CAR.shift) c = T.hot; else if (at > CAR.shift - 1000) c = T.warn;
+    s += `<rect x="${r.x + i * (sw + gap)}" y="${r.y}" width="${sw}" height="${r.h}" rx="2" fill="${lit ? c : T.seg}"/>`;
+  }
+  return s;
+}
+
+const SCREENS = [
+  { id:'sport', title:'Sport', els:[
+    { id:'rev bar',  r:{x:140,y:108,w:520,h:18}, d:(r,T)=>revbar(r,T) },
+    { id:'rpm',      r:{x:140,y:132,w:520,h:18}, d:(r,T)=>txt(r.x+r.w,r.y+14,CAR.rpm+' rpm',14,T.dim,'end',600,T) },
+    { id:'gear',     r:{x:345,y:150,w:110,h:150}, d:(r,T)=>txt(r.x+r.w/2,r.y+r.h-14,CAR.gear,150,T.fg,'middle',700,T) },
+    { id:'oil',      r:{x:140,y:160,w:180,h:58}, d:(r,T)=>stat('OIL',CAR.oil,'°C',r,T) },
+    { id:'boost',    r:{x:140,y:236,w:180,h:58}, d:(r,T)=>stat('BOOST',CAR.boost.toFixed(1),'bar',r,T) },
+    { id:'coolant',  r:{x:480,y:160,w:180,h:58}, d:(r,T)=>stat('COOLANT',CAR.cool,'°C',r,T,'end') },
+    { id:'g',        r:{x:480,y:236,w:180,h:58}, d:(r,T)=>stat('LAT G',CAR.g.toFixed(2),'g',r,T,'end') },
+  ]},
+  { id:'comfort', title:'Comfort', els:[
+    { id:'time',     r:{x:500,y:110,w:160,h:52}, d:(r,T)=>txt(r.x+r.w,r.y+44,CAR.time,48,T.fg,'end',300,T) },
+    { id:'range',    r:{x:500,y:170,w:160,h:30}, d:(r,T)=>txt(r.x+r.w,r.y+24,CAR.range+` <tspan fill="${T.dim}" font-size="16">km range</tspan>`,24,T.fg,'end',500,T) },
+    { id:'outside',  r:{x:500,y:206,w:160,h:30}, d:(r,T)=>txt(r.x+r.w,r.y+24,CAR.outside+`° <tspan fill="${T.dim}" font-size="16">outside</tspan>`,24,T.fg,'end',500,T) },
+  ]},
+  { id:'eco', title:'Eco Pro', els:[
+    { id:'range',    r:{x:140,y:150,w:200,h:90}, d:(r,T)=>txt(r.x,r.y+16,'RANGE',15,T.dim,'start',600,T)+txt(r.x,r.y+r.h-10,CAR.range+`<tspan font-size="20" fill="${T.dim}"> km</tspan>`,60,T.fg,'start',500,T) },
+    { id:'now',      r:{x:460,y:150,w:200,h:58}, d:(r,T)=>stat('NOW',CAR.lph.toFixed(1),'L/100',r,T,'end') },
+    { id:'trip',     r:{x:460,y:226,w:200,h:58}, d:(r,T)=>stat('TRIP AVG',CAR.trip.toFixed(1),'L/100',r,T,'end') },
+  ]},
+  { id:'warn', title:'Warning (any mode, over Sport)', base:'sport', els:[
+    { id:'banner',   r:{x:180,y:108,w:440,h:44}, d:(r,T)=>`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="6" fill="${T.hot}" opacity="0.9"/>`+txt(r.x+r.w/2,r.y+31,'OIL 128°C · EASE OFF',26,'#000','middle',700,T), over:true },
+  ]},
+  { id:'cold', title:'Cold engine (any mode, over Comfort)', base:'comfort', els:[
+    { id:'cold note',r:{x:140,y:262,w:360,h:40}, d:(r,T)=>`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="6" fill="none" stroke="${T.warn}" stroke-width="2"/>`+txt(r.x+16,r.y+27,`OIL ${CAR.coldOil}° · KEEP UNDER ${CAR.coldLimit}`,20,T.warn,'start',600,T) },
+  ]},
+];
+
+const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+function elsOf(s) {
+  const base = s.base ? SCREENS.find(o => o.id === s.base).els : [];
+  // an overlay ('over') covers base elements on purpose: they are hidden under it, not a collision
+  const covered = s.els.filter(e => e.over).map(e => e.r);
+  return base.filter(e => !covered.some(c => hit(c, e.r))).concat(s.els);
+}
+
+function zonesSvg() {
+  let s = `<rect x="${VIS.x}" y="${VIS.y}" width="${VIS.w}" height="${VIS.h}" fill="none" stroke="#5a8dee" stroke-dasharray="6 5" stroke-width="1.5"/>`;
+  s += `<text x="${VIS.x+4}" y="${VIS.y-6}" font-size="12" fill="#5a8dee" font-family="sans-serif">visible area</text>`;
+  for (const z of ZONES) {
+    const c = z.id === 'bmw' ? '#ff9f43' : '#c56cf0';
+    s += `<rect x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" fill="url(#hatch-${z.id})" stroke="${c}" stroke-width="1.5"/>`;
+    s += `<text x="${z.x+4}" y="${z.y+z.h+14}" font-size="11" fill="${c}" font-family="sans-serif">${z.label}</text>`;
+  }
+  return s;
+}
+function bmwStuffSvg(T) {
+  // a stand-in for what BMW / Waze draw there, so the scene reads like the real HUD
+  return `<g opacity="0.75">
+    <circle cx="164" cy="349" r="24" fill="#fff" stroke="#e00" stroke-width="6"/><text x="164" y="357" font-size="22" text-anchor="middle" font-weight="700" fill="#000" font-family="Arial">50</text>
+    <text x="300" y="368" font-size="48" text-anchor="middle" fill="#fff" font-family="Arial">48</text>
+    <path d="M480 370 v-26 h22 v-12 l18 20 l-18 20 v-12 h-14 v10z" fill="#fff"/>
+    <text x="540" y="366" font-size="26" fill="#fff" font-family="Arial">300 m</text></g>`;
+}
+function screenSvg(s) {
+  const T = THEMES[theme];
+  let s2 = `<svg viewBox="0 0 800 480" xmlns="http://www.w3.org/2000/svg"><defs>
+    <pattern id="hatch-bmw" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="8" stroke="#ff9f43" stroke-opacity="0.35" stroke-width="3"/></pattern>
+    <pattern id="hatch-nav" width="8" height="8" patternTransform="rotate(-45)" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="8" stroke="#c56cf0" stroke-opacity="0.35" stroke-width="3"/></pattern>
+    <linearGradient id="road" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a2230"/><stop offset="0.55" stop-color="#252a31"/><stop offset="1" stop-color="#111"/></linearGradient></defs>
+    <rect width="800" height="480" fill="url(#road)"/>
+    <path d="M330 250 L470 250 L760 480 L40 480 Z" fill="#1b1d20"/><path d="M398 260 L402 260 L410 480 L390 480Z" fill="#555"/>`;
+  if (showZones) s2 += zonesSvg();
+  s2 += bmwStuffSvg(T);
+  for (const e of elsOf(s)) {
+    if (showZones) s2 += `<rect x="${e.r.x}" y="${e.r.y}" width="${e.r.w}" height="${e.r.h}" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-dasharray="3 3"/>`;
+    s2 += e.d(e.r, T);
+  }
+  return s2 + `</svg>`;
+}
+
+function check(s) {
+  const els = elsOf(s), rows = [];
+  for (const e of els) {
+    const others = els.filter(o => o !== e && hit(o.r, e.r)).map(o => o.id);
+    rows.push({ el:e.id, vis:inside(e.r, VIS), bmw:!hit(e.r, ZONES[0]), nav:!hit(e.r, ZONES[1]), others });
+  }
+  return rows;
+}
+
+function render() {
+  const grid = document.getElementById('grid'), body = document.querySelector('#checks tbody');
+  grid.innerHTML = ''; body.innerHTML = '';
+  for (const s of SCREENS) {
+    const rows = check(s), bad = rows.filter(r => !r.vis || !r.bmw || !r.nav || r.others.length);
+    const card = document.createElement('div'); card.className = 'card';
+    card.innerHTML = `<h2>${s.title}</h2>${screenSvg(s)}<div class="verdict">${bad.length ? `<span class="bad">✗ ${bad.length} collision(s)</span>` : `<span class="ok">✓ no collisions</span>`} · ${rows.length} elements</div>`;
+    grid.appendChild(card);
+    for (const r of rows) {
+      const t = ok => `<span class="tag ${ok ? 'ok' : 'bad'}">${ok ? 'clear' : 'HIT'}</span>`;
+      body.insertAdjacentHTML('beforeend', `<tr><td>${s.title}</td><td>${r.el}</td><td>${t(r.vis)}</td><td>${t(r.bmw)}</td><td>${t(r.nav)}</td><td>${r.others.length ? `<span class="tag bad">${r.others.join(', ')}</span>` : '<span class="tag ok">clear</span>'}</td></tr>`);
+    }
+  }
+  renderCluster();
+}
+
+function renderCluster() {
+  const MAP = { x:(1920-1088)/2, y:120, w:1088, h:480 };
+  const apexLayers = [];   // Apex HUD draws nothing on the cluster
+  let s = `<rect width="1920" height="720" fill="#0b0c0e"/>
+    <path d="M60 640 A420 420 0 0 1 520 120" fill="none" stroke="#3a3f47" stroke-width="10"/>
+    <path d="M1860 640 A420 420 0 0 0 1400 120" fill="none" stroke="#3a3f47" stroke-width="10"/>
+    <text x="230" y="470" font-size="40" fill="#8a919b" font-family="Arial">speed</text><text x="1580" y="470" font-size="40" fill="#8a919b" font-family="Arial">rpm</text>
+    <rect x="${MAP.x}" y="${MAP.y}" width="${MAP.w}" height="${MAP.h}" rx="18" fill="#1d2b3a" stroke="#33c3f0" stroke-width="4"/>
+    <path d="M${MAP.x+80} ${MAP.y+400} C ${MAP.x+380} ${MAP.y+300}, ${MAP.x+560} ${MAP.y+340}, ${MAP.x+760} ${MAP.y+120} L ${MAP.x+1000} ${MAP.y+80}" stroke="#33c3f0" stroke-width="18" fill="none" stroke-linecap="round"/>
+    <text x="${MAP.x+30}" y="${MAP.y+50}" font-size="34" fill="#33c3f0" font-family="Arial">Waze map (Android Auto / CarPlay): map target, scene 0x010004f0</text>
+    <text x="${MAP.x+30}" y="${MAP.y+94}" font-size="26" fill="#9fb3c8" font-family="Arial">size 1088×480 from EVAHUD; position approximate</text>
+    <text x="960" y="690" font-size="30" text-anchor="middle" fill="#3ccf6e" font-family="Arial">Apex HUD cluster layers: ${apexLayers.length}, nothing drawn here</text>`;
+  document.getElementById('cluster').innerHTML = s;
+  document.getElementById('clusternote').innerHTML =
+    `<span class="tag ok">clear</span> Apex HUD is HUD-only, so it has no cluster layers and can't cover the Waze map. ` +
+    `EVAHUD's map-area dash designs would collide: they draw on the same map target (scene 0x010004f0) that Waze uses. ` +
+    `Two rules keep it that way: no cluster ("dash") layouts, and never set <code>exclusive</code> on a HUD layer (it hides the Android Auto / CarPlay picture underneath). ` +
+    `<span class="tag warn">untested</span> The HUD layer uses its own scene (0x01000400, slot 0x323). Whether the cluster-render service keeps it up while Waze is on the cluster has not been tried on a car.`;
+}
+
+document.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => {
+  theme = b.dataset.theme; document.querySelectorAll('[data-theme]').forEach(o => o.classList.toggle('on', o === b)); render();
+});
+document.getElementById('zones').onchange = e => { showZones = e.target.checked; render(); };
+render();
+</script>
+</body>
+</html>
