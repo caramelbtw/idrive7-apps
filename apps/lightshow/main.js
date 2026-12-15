@@ -92,6 +92,8 @@ mgu.run({
         function applyCode(text) {
             var d = PatternCode.decode(text);
             if (!d.ok) return { ok: false, error: d.short ? 'That code is too short' : 'Check the code: ' + d.error };
+            var missing = missingOutputs(d.seq);
+            if (missing.length) return { ok: false, error: 'This car has no output ' + missing.join(', ') };
             var p = S.patternOfCode(d), i = S.setSlot(d.slot, p);
             codes[d.slot] = d.code;
             writeJson(CODES_FILE, codes);
@@ -117,7 +119,11 @@ mgu.run({
                 return pageHtml;
             },
             state: function () {
-                return { slots: S.BUILTIN.map(function (p, i) { return { id: p.id, name: S.PATTERNS[i].name, code: codes[p.id] || null }; }) };
+                return {
+                    slots: S.BUILTIN.map(function (p, i) { return { id: p.id, name: S.PATTERNS[i].name, code: codes[p.id] || null }; }),
+                    // the body controller's outputs, with the names given on Setup, for patterns that use them
+                    outputs: allOutputs.map(function (e) { return { n: e, name: customNames[e] || '' }; }),
+                };
             },
             apply: applyCode,
             remove: removeCode,
@@ -146,6 +152,19 @@ mgu.run({
             'Puddle L', 'Puddle R', 'Mirror L', 'Mirror R', 'Trunk', 'Interior',
         ];
         function elemName(elem) { return customNames[elem] || S.elemLabel(elem); }
+        /** Outputs a pattern uses that the body controller did not report (none before it has been read). */
+        function missingOutputs(seq) {
+            if (!outputsRead) return [];
+            var all = [].concat.apply([], seq.filter(Boolean));
+            return all.filter(function (l, i) {
+                var n = PatternCode.outputOf(l);
+                return n && all.indexOf(l) === i && allOutputs.indexOf(n) < 0;
+            }).map(function (l) { return l.slice(1); });
+        }
+        // a lamp's name on the Strobe page: an output by its name on the Manual page, else OUT 0B
+        function lampName(l) {
+            return S.lampLabel(l, function (n) { var s = customNames[n] || S.ELEM_NAMES[n]; return s ? s.toUpperCase() : ''; });
+        }
         function setElemName(elem, name) {
             if (name) customNames[elem] = name; else delete customNames[elem];
             writeJson(NAMES_FILE, customNames);
@@ -218,6 +237,7 @@ mgu.run({
                 log.info('BDC ' + id + ' ' + (variant ? variant.name : 'unknown') + ': ' + n + ' outputs, light functions ' + (fnOk ? 'yes' : 'no'));
             }
             outputs.ioDid = ioDid;
+            strober.ioDid = ioDid;
             phase = 'ready'; lastRead = Date.now();
             diagLine = (variant ? variant.name : 'BDC ' + id) + (fnOk ? ' - ready' : ' - light functions not answered');
             changed();
@@ -384,12 +404,15 @@ mgu.run({
                 cv.text(fit(cv, p.name, 30, cw - (p.mine ? 84 : 40), { font: 'bold' }), x + 20, y + 48, 30, act ? A : t.text, { font: 'bold' });
                 if (p.mine) cv.text('MINE', x + cw - 18, y + 30, 13, A, { font: 'bold', spacing: 1.5, align: 'right' });   // from my-patterns.js
                 cv.text(fit(cv, p.description, 17, cw - 40), x + 20, y + 80, 17, t.dim);
-                var used = S.lampsOf(p);
+                // one dot per light function (the rear ones after a gap), then one per output the pattern uses
+                var used = S.lampsOf(p), outsUsed = used.filter(function (l) { return PatternCode.outputOf(l); });
                 S.LAMPS.forEach(function (l, j) {
                     var dx = x + 20 + j * 15 + (j >= 8 ? 8 : 0);
                     var on = used.indexOf(l) >= 0;
                     cv.roundRect(dx, y + 114, 11, 11, 3, on ? (act ? A : withAlpha(t.text, 0.7)) : withAlpha(t.text, 0.12));
                 });
+                if (outsUsed.length) cv.text('+ ' + outsUsed.length + (outsUsed.length === 1 ? ' OUTPUT' : ' OUTPUTS'), x + 20, y + 143, 12,
+                    act ? A : withAlpha(t.text, 0.7), { font: 'bold', spacing: 1 });
                 tap(x, y, cw, ch, function () { selectPattern(i); });
             });
 
@@ -409,7 +432,9 @@ mgu.run({
             });
 
             var tm = S.timing(pat, speed);
-            var stats = [['FLASH ON', tm.on + ' ms'], ['STEP', (tm.step < TRANSPORT_MS ? '~' + TRANSPORT_MS : tm.step) + ' ms']];
+            // the car takes ~200 ms a command; an output step also waits its flash and hands it back (one more)
+            var floor = S.lampsOf(pat).some(function (l) { return PatternCode.outputOf(l); }) ? 2 * TRANSPORT_MS + tm.on : TRANSPORT_MS;
+            var stats = [['FLASH ON', tm.on + ' ms'], ['STEP', (tm.step < floor ? '~' + floor : tm.step) + ' ms']];
             stats.forEach(function (st, i) {
                 var bx = rx + i * 268, bw = 252;
                 cv.roundRect(bx, 326, bw, 80, 10, withAlpha(t.text, 0.05));
@@ -420,15 +445,19 @@ mgu.run({
             label(cv, t, 'LAMPS', X0, 438);
             var stx = statusText(t);
             cv.text(fit(cv, stx.s, 17, 900), X0 + XW, 438, 17, stx.c, { align: 'right' });
-            var used = S.lampsOf(pat), lw = 133, lg = 8;
-            var lx0 = X0 + (XW - (S.LAMPS.length * lw + (S.LAMPS.length - 1) * lg)) / 2;
-            S.LAMPS.forEach(function (l, j) {
+            // every light function (the unused ones dim); a pattern with outputs shows just the lamps it uses
+            var used = S.lampsOf(pat), lg = 8;
+            var strip = used.some(function (l) { return PatternCode.outputOf(l); }) ? used : S.LAMPS;
+            var lw = Math.min(133, Math.floor((XW - (strip.length - 1) * lg) / strip.length));
+            var lx0 = X0 + (XW - (strip.length * lw + (strip.length - 1) * lg)) / 2;
+            strip.forEach(function (l, j) {
                 var x = lx0 + j * (lw + lg), y = 450, held = l === 'brake' && brake.on, on = held || lit[l] > now, inPat = used.indexOf(l) >= 0;
                 var lc = held ? t.crit : A;     // the car's own brake lights, while the pedal is down
                 if (on) cv.strokeRoundRect(x - 3, y - 3, lw + 6, 56, 12, 3, withAlpha(lc, 0.45));
                 cv.roundRect(x, y, lw, 50, 9, on ? lc : inPat ? withAlpha(t.text, 0.1) : withAlpha(t.text, 0.035));
-                cv.text(S.LAMP_LABEL[l], x + lw / 2, y + 31, 16, on ? contrastOn(lc) : inPat ? t.text : withAlpha(t.dim, 0.5),
-                    { align: 'center', font: 'bold', spacing: 0.5 });
+                var fs16 = lw >= 100 ? 16 : 13;
+                cv.text(fit(cv, lampName(l), fs16, lw - 10, { font: 'bold', spacing: 0.5 }), x + lw / 2, y + 31, fs16,
+                    on ? contrastOn(lc) : inPat ? t.text : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold', spacing: 0.5 });
             });
 
             if (guardsOff()) cv.text('GUARDS OFF', XR, 74, 15, t.crit, { align: 'right', font: 'bold', spacing: 1.5 });

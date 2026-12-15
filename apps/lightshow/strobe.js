@@ -6,7 +6,14 @@
  * switches the lamp off by itself after the time, so every flash stays short whatever the transport does
  * (it takes one request at a time, ~200 ms each). Manual mode drives the digital outputs with
  * 2F <4501 | E3B5> 03 <element> <state> and hands them back with 2F <did> 00 <element> 00.
+ *
+ * A pattern can also flash those outputs (lamps 'o0B' etc., code.js): the output is switched on, held for the
+ * flash time and handed back. Unlike a light function it does not go out by itself, so the strobe hands every
+ * output back before it waits, holds for the brake pedal or stops; if the app itself dies, the BDC hands the
+ * outputs back when the extended session times out (no TesterPresent for about 5 s).
  */
+
+var Code = require('./code');
 
 var BDC = 0x40;
 
@@ -95,10 +102,19 @@ function timing(p, k) {
     return { on: on, step: step, ticks: Math.round(on / 10) };
 }
 
+/** The lamps a pattern uses: light functions in LAMPS order, then outputs by number. */
 function lampsOf(p) {
     if (p.seq === 'random') return LAMPS.slice();
-    var all = [].concat.apply([], p.seq);
-    return LAMPS.filter(function (l) { return all.indexOf(l) >= 0; });
+    var all = [].concat.apply([], p.seq.filter(Boolean));
+    var outs = all.filter(function (l, i) { return Code.outputOf(l) && all.indexOf(l) === i; })
+        .sort(function (a, b) { return Code.outputOf(a) - Code.outputOf(b); });
+    return LAMPS.filter(function (l) { return all.indexOf(l) >= 0; }).concat(outs);
+}
+/** A lamp's name on screen: LAMP_LABEL for a light function; for an output, nameOf(number) or "OUT 0B". */
+function lampLabel(l, nameOf) {
+    var n = Code.outputOf(l);
+    if (!n) return LAMP_LABEL[l] || String(l);
+    return (nameOf && nameOf(n)) || 'OUT ' + l.slice(1);
 }
 
 /* A step that lights several lamps together: the car takes one command at a time (~200 ms each),
@@ -148,7 +164,23 @@ function Strober(link, log) {
     this._loop = Promise.resolve();
     this._wake = null;
     this.hold = false;              // brake pedal pressed: no flashes, the car's brake lights show
+    this.ioDid = '4501';            // the BDC variant's output control DID (E3B5 on BDC_G05)
+    this._outsOn = {};              // outputs this run switched on and has not handed back yet
 }
+
+/** Hands back the outputs in nums (all still on if omitted); one retry each, the rest go when the session ends. */
+Strober.prototype._returnOutputs = async function (nums) {
+    var self = this, L = this.link;
+    nums = nums || Object.keys(this._outsOn).map(Number);
+    for (var i = 0; i < nums.length; i++) {
+        var n = nums[i];
+        if (!this._outsOn[n]) continue;
+        var ok = await L.ioReturn(BDC, this.ioDid, n).catch(function () { return false; });
+        if (!ok) ok = await L.ioReturn(BDC, this.ioDid, n).catch(function () { return false; });
+        if (ok) delete this._outsOn[n];
+        else self.log.warn('strobe: output ' + n.toString(16).toUpperCase() + ' not handed back yet');
+    }
+};
 
 /** Hold (brake pressed) or resume; the loop reacts at once. */
 Strober.prototype.setHold = function (on) {
@@ -205,18 +237,33 @@ Strober.prototype._run = async function (gen) {
                 continue;
             }
             var p = this.pattern, tm = timing(p, this.speed), at = Date.now();
-            var step = stepAt(p, i++, last), fl = flashesOf(step, tm.on), failed = false;
+            var step = stepAt(p, i++, last), fl = flashesOf(step, tm.on), failed = false, outs = [], offAt = 0;
             if (step) { last = step; litNow = []; }
             for (var k = 0; k < fl.length && live() && !this.hold; k++) {
-                var r = await L.lightFn(BDC, FN[fl[k][0]], Math.round(fl[k][1] / 10));
+                var lamp = fl[k][0], out = Code.outputOf(lamp), r;
+                if (out) {
+                    // an output: on now, handed back below once the step's last lamp has had its flash time
+                    this._outsOn[out] = true;
+                    var ok = await L.ioControl(BDC, this.ioDid, out, true).catch(function () { return null; });
+                    r = ok ? true : ok === false ? 'output ' + lamp.slice(1) : null;
+                    if (r === true) { outs.push(out); offAt = Date.now() + tm.on; }
+                } else {
+                    r = await L.lightFn(BDC, FN[lamp], Math.round(fl[k][1] / 10));
+                    if (r === true) litNow.push(lamp);
+                }
                 if (r === true) {
-                    misses = 0; lastTp = Date.now(); litNow.push(fl[k][0]);
-                    if (live() && this.onFlash) this.onFlash(fl[k][0], fl[k][1]);
+                    misses = 0; lastTp = Date.now();
+                    if (live() && this.onFlash) this.onFlash(lamp, out ? tm.on : fl[k][1]);
                 } else if (r !== null || ++misses >= 3) {
-                    why = r === null ? 'BDC stopped answering' : 'BDC refused the light function (' + r + ')';
+                    why = r === null ? 'BDC stopped answering' : out ? 'BDC refused ' + r : 'BDC refused the light function (' + r + ')';
                     failed = true;
                     break;
                 }
+            }
+            if (outs.length) {
+                var hold = offAt - Date.now();
+                if (hold > 0 && live() && !this.hold && !failed) await this._sleep(hold);
+                await this._returnOutputs(outs);
             }
             if (failed) break;
             var left = tm.step - (Date.now() - at);
@@ -225,8 +272,9 @@ Strober.prototype._run = async function (gen) {
     } catch (e) {
         why = String(e && e.message || e);
     } finally {
-        // only the last step's lamps can still be lit: cut them, then the session goes
+        // only the last step's lamps can still be lit: cut them, hand back any output, then the session goes
         for (var c = 0; c < litNow.length; c++) await L.lightFn(BDC, FN[litNow[c]], 0).catch(noop);
+        await this._returnOutputs().catch(noop);
         if (opened) await L.ask(BDC, 0x10, [0x01]).catch(noop);
         var current = live();
         if (current) this.running = false;
@@ -293,6 +341,7 @@ module.exports = {
     elemLabel: elemLabel,
     timing: timing,
     lampsOf: lampsOf,
+    lampLabel: lampLabel,
     stepAt: stepAt,
     Strober: Strober,
     BRAKE_SIGNAL: BRAKE_SIGNAL,

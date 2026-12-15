@@ -75,6 +75,10 @@ table.seq { border-collapse: collapse; margin: 0 auto 0 0; }
 .cell.on.c-amber { background: var(--amber); border-color: var(--amber); }
 .cell.on.c-red { background: var(--red); border-color: var(--red); }
 .cell.on.c-white { background: var(--white); border-color: var(--white); }
+.cell.on.c-out { background: var(--accent); border-color: var(--accent); }
+.seq th.out { color: var(--accent); cursor: pointer; }
+.addout { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; font-size: 13px; color: var(--dim); }
+.addout select { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; max-width: 100%; }
 .seq td.gap { width: 6px; }
 .del { width: var(--c); height: var(--c); padding: 0; border-radius: 6px; color: var(--dim); font-size: 15px; line-height: 1; margin-left: 4px; }
 .legend { font-size: 11.5px; color: var(--dim); margin-top: 8px; }
@@ -93,6 +97,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .lamp.on.c-amber { background: var(--amber); box-shadow: 0 0 18px 3px rgba(255, 163, 26, .5); }
 .lamp.on.c-red { background: var(--red); box-shadow: 0 0 18px 3px rgba(255, 42, 42, .55); color: #fff; }
 .lamp.on.c-white { background: var(--white); box-shadow: 0 0 18px 3px rgba(244, 247, 255, .5); }
+.lamp.on.c-out { background: var(--accent); box-shadow: 0 0 18px 3px rgba(129, 196, 255, .5); }
+.lamp.c-out { width: auto; min-width: 62px; padding: 0 6px 3px; }
 .grp small { display: block; font-size: 10px; letter-spacing: 1.3px; color: var(--dim); margin: 6px 0 4px; }
 
 .code { font: 700 22px/1.3 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; letter-spacing: 1px; word-break: break-all; background: #090b0e; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; user-select: all; -webkit-user-select: all; }
@@ -114,7 +120,8 @@ input.codein { width: 100%; background: #090b0e; border: 1px solid var(--line); 
 <section>
   <h2 id="edTitle">Steps</h2>
   <div class="seqwrap"><table class="seq" id="seq"></table></div>
-  <div class="legend">Tap lamps to light them in a step, up to 3 together. A step with none stays dark. Steps play top to bottom, then again. PK park, TN turn, CN corner, HI high beam (both), FG front fogs (both), BR brake, RV reverse, RF rear fog.</div>
+  <div class="legend">Tap lamps to light them in a step, up to 3 together. A step with none stays dark. Steps play top to bottom, then again. Light functions: PK park, TN turn, CN corner, HI high beam (both), FG front fogs (both), BR brake, RV reverse, RF rear fog. Blue columns are body controller outputs (the Manual page's numbers); tap an empty one's heading to take it away.</div>
+  <div class="addout"><span>Output</span><select id="outPick" aria-label="Output to add"></select><button type="button" id="addOut">+ Output column</button></div>
   <div class="tools">
     <button type="button" id="addStep">+ Step</button>
     <button type="button" id="addDark">+ Dark step</button>
@@ -138,6 +145,7 @@ input.codein { width: 100%; background: #090b0e; border: 1px solid var(--line); 
   <h2>Watch it</h2>
   <div class="grp"><small>FRONT</small><div class="strip" id="front"></div></div>
   <div class="grp"><small>REAR</small><div class="strip" id="rear"></div></div>
+  <div class="grp" id="outGrp" hidden><small>OUTPUTS</small><div class="strip" id="outs"></div></div>
   <div class="tools">
     <button type="button" class="primary" id="play">Play</button>
     <select id="speed" aria-label="Speed"></select>
@@ -174,6 +182,24 @@ var SPEEDS = [['2x', 0.5], ['1.5x', 0.67], ['1x', 1], ['0.75x', 1.33], ['0.5x', 
 var MAX_MS = 500, PAIR_LEAD_MS = 250, TRANSPORT_MS = 200;
 function $(id) { return document.getElementById(id); }
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
+
+/* ---- lamps: a light function (LAMPS) or a body controller output ('o0B') ---- */
+var carOuts = null;           // [{ n, name }] from the car: its outputs and the names given on its Setup page
+function isOut(l) { return !!C.outputOf(l); }
+function nameOf(l) {
+  if (!isOut(l)) return LL[l];
+  var n = C.outputOf(l), o = (carOuts || []).filter(function (x) { return x.n === n; })[0];
+  return (o && o.name ? o.name + ' (' + l.slice(1) + ')' : 'Output ' + l.slice(1));
+}
+function shortOf(l) { return isOut(l) ? l.slice(1) : SHORT[l]; }
+function colorOf(l) { return isOut(l) ? 'out' : COLOR[l]; }
+function byKey(a, b) { return C.lampKey(a) - C.lampKey(b); }
+// the editor's columns: every light function, then the outputs this pattern uses or that were added to it
+function outCols(e) {
+  var outs = (e.outs || []).filter(isOut);
+  e.cols.forEach(function (c) { c.forEach(function (l) { if (isOut(l) && outs.indexOf(l) < 0) outs.push(l); }); });
+  return outs.sort(byKey);
+}
 
 /* ---- how this page reaches the car ---- */
 var hash = location.hash.slice(1), mode, token = '';
@@ -251,27 +277,37 @@ function renderSlots() {
 function renderSeq(e) {
   var t = $('seq');
   t.innerHTML = '';
+  var outs = outCols(e), cols = LAMPS.concat(outs);
+  function gapBefore(l) { return l === REAR[0] || l === outs[0]; }
   var hr = t.insertRow(), th0 = document.createElement('th'); hr.appendChild(th0);
-  LAMPS.forEach(function (l) {
-    if (l === REAR[0]) { var g = document.createElement('th'); hr.appendChild(g); }
-    var th = document.createElement('th'); th.textContent = SHORT[l]; th.title = LL[l]; hr.appendChild(th);
+  cols.forEach(function (l) {
+    if (gapBefore(l)) { var g = document.createElement('th'); hr.appendChild(g); }
+    var th = document.createElement('th'); th.textContent = shortOf(l); th.title = nameOf(l); hr.appendChild(th);
+    if (isOut(l)) {
+      th.className = 'out';
+      th.onclick = function () {
+        if (e.cols.some(function (c) { return c.indexOf(l) >= 0; })) { say(nameOf(l) + ' is in a step: take it out of the steps first.', 'warn'); return; }
+        change(function (x) { x.outs = outCols(x).filter(function (o) { return o !== l; }); });
+      };
+    }
   });
   e.cols.forEach(function (c, i) {
     var tr = t.insertRow();
     tr.dataset.step = i;
     if (i === nowStep) tr.className = 'now';
     var n = tr.insertCell(); n.className = 'n'; n.textContent = i + 1;
-    LAMPS.forEach(function (l) {
-      if (l === REAR[0]) tr.insertCell().className = 'gap';
+    cols.forEach(function (l) {
+      if (gapBefore(l)) tr.insertCell().className = 'gap';
       var td = tr.insertCell(), b = document.createElement('button'), on = c.indexOf(l) >= 0;
-      b.type = 'button'; b.className = 'cell c-' + COLOR[l] + (on ? ' on' : '');
-      b.setAttribute('aria-label', LL[l] + ', step ' + (i + 1)); b.setAttribute('aria-pressed', on);
+      b.type = 'button'; b.className = 'cell c-' + colorOf(l) + (on ? ' on' : '');
+      b.setAttribute('aria-label', nameOf(l) + ', step ' + (i + 1)); b.setAttribute('aria-pressed', on);
       b.onclick = function () {
         if (!on && c.length >= C.MAX_TOGETHER) { say('At most ' + C.MAX_TOGETHER + ' lamps in one step: the car takes one command at a time.', 'warn'); return; }
         change(function (x) {
           var k = x.cols[i].indexOf(l);
+          x.outs = outCols(x);                 // an output column stays when its last lamp is taken out
           if (k >= 0) x.cols[i].splice(k, 1); else x.cols[i].push(l);
-          x.cols[i].sort(function (a, b) { return LAMPS.indexOf(a) - LAMPS.indexOf(b); });
+          x.cols[i].sort(byKey);
         });
       };
       td.appendChild(b);
@@ -292,10 +328,15 @@ function renderTiming(e) {
   $('on').max = e.step - 20; $('on').value = e.on; $('onO').textContent = e.on + ' ms';
   var groups = e.cols.map(function (c) { return c.length; });
   var longest = Math.min(MAX_MS, e.on + (Math.max.apply(null, [1].concat(groups)) - 1) * PAIR_LEAD_MS);
-  var pass = e.cols.reduce(function (t, c) { return t + Math.max(e.step, c.length * TRANSPORT_MS); }, 0);
+  // each lamp is one command (~200 ms); an output also waits its flash time and takes one more to hand it back
+  var pass = e.cols.reduce(function (t, c) {
+    var o = c.filter(isOut).length;
+    return t + Math.max(e.step, c.length * TRANSPORT_MS + (o ? e.on + o * TRANSPORT_MS : 0));
+  }, 0);
   var used = {}; e.cols.forEach(function (c) { c.forEach(function (l) { used[l] = 1; }); });
   $('facts').innerHTML = '';
-  [['Steps', e.cols.length + ' of ' + C.MAX_STEPS], ['Lamps', Object.keys(used).length + ' of 11'], ['Longest flash', longest + ' ms'], ['One pass on the car', (pass / 1000).toFixed(1) + ' s']].forEach(function (f) {
+  var outsUsed = Object.keys(used).filter(isOut).length;
+  [['Steps', e.cols.length + ' of ' + C.MAX_STEPS], ['Lamps', Object.keys(used).length + (outsUsed ? ' (' + outsUsed + (outsUsed === 1 ? ' output)' : ' outputs)') : '')],['Longest flash', longest + ' ms'], ['One pass on the car', (pass / 1000).toFixed(1) + ' s']].forEach(function (f) {
     var s = document.createElement('span'); s.textContent = f[0] + ': '; var b = document.createElement('b'); b.textContent = f[1]; s.appendChild(b); $('facts').appendChild(s);
   });
 }
@@ -314,7 +355,7 @@ function renderCode(e) {
 function say(s, cls) { $('msg').className = 'msg ' + (cls || ''); $('msg').textContent = s; }
 function render() {
   var e = ed();
-  renderHead(); renderSlots(); renderSeq(e); renderTiming(e); renderCode(e);
+  renderHead(); renderSlots(); renderSeq(e); renderTiming(e); renderCode(e); renderOuts(e);
   $('edTitle').textContent = 'Steps - ' + (car[cur] ? 'My ' : '') + base(cur).name + (base(cur).seq === 'random' ? ' (random on the car until you send one)' : '');
   var lamps = e.cols.some(function (c) { return c.length; });
   if (!lamps) say('No lamps yet: tap some in the steps above.', 'warn');
@@ -323,12 +364,33 @@ function render() {
 
 /* ---- the simulated car ---- */
 var lampEl = {}, offAt = {};
-LAMPS.forEach(function (l) {
-  var d = document.createElement('div'); d.className = 'lamp c-' + COLOR[l]; d.textContent = LL[l];
-  lampEl[l] = d; $(REAR.indexOf(l) >= 0 ? 'rear' : 'front').appendChild(d);
-});
+function lampOf(l) {
+  if (!lampEl[l]) { var d = document.createElement('div'); d.className = 'lamp c-' + colorOf(l); lampEl[l] = d; }
+  lampEl[l].textContent = isOut(l) ? nameOf(l) : LL[l];
+  return lampEl[l];
+}
+LAMPS.forEach(function (l) { $(REAR.indexOf(l) >= 0 ? 'rear' : 'front').appendChild(lampOf(l)); });
+// the outputs strip: this pattern's output columns
+function renderOuts(e) {
+  var outs = outCols(e), box = $('outs');
+  box.innerHTML = '';
+  outs.forEach(function (l) { box.appendChild(lampOf(l)); });
+  $('outGrp').hidden = !outs.length;
+}
+function renderPicker() {
+  var pick = $('outPick'), was = pick.value, list = carOuts && carOuts.length ? carOuts : null;
+  pick.innerHTML = '';
+  var nums = list ? list.map(function (o) { return o.n; }) : [];
+  if (!list) for (var n = 1; n <= C.MAX_OUTPUT; n++) nums.push(n);
+  nums.forEach(function (n) {
+    var l = C.outputLamp(n), o = document.createElement('option');
+    o.value = l; o.textContent = nameOf(l);
+    pick.appendChild(o);
+  });
+  if (was) pick.value = was;
+}
 function light(l, ms) {
-  lampEl[l].classList.add('on');
+  lampOf(l).classList.add('on');
   var until = performance.now() + ms; offAt[l] = until;
   setTimeout(function () { if (offAt[l] === until) lampEl[l].classList.remove('on'); }, ms);
 }
@@ -347,8 +409,11 @@ async function run(g) {
     for (var k = 0; k < c.length && g === gen; k++) {
       if (real) await sleep(150 + Math.random() * 100);
       if (g !== gen) break;
-      light(c[k], Math.min(MAX_MS, tm.on + (real ? (c.length - 1 - k) * PAIR_LEAD_MS : 0)));
+      // a light function goes out by itself; an output is handed back after its flash time (one more command)
+      light(c[k], isOut(c[k]) ? tm.on + (real ? TRANSPORT_MS : 0) : Math.min(MAX_MS, tm.on + (real ? (c.length - 1 - k) * PAIR_LEAD_MS : 0)));
     }
+    var o = c.filter(isOut).length;
+    if (o && real && g === gen) await sleep(tm.on + o * TRANSPORT_MS);
     var left = tm.step - (performance.now() - at);
     if (left > 0 && g === gen) await sleep(left);
   }
@@ -356,7 +421,7 @@ async function run(g) {
 function stopPlay() {
   if (!playing) return;
   playing = false; gen++; $('play').textContent = 'Play';
-  LAMPS.forEach(function (l) { offAt[l] = 0; lampEl[l].classList.remove('on'); });
+  Object.keys(lampEl).forEach(function (l) { offAt[l] = 0; lampEl[l].classList.remove('on'); });
   markStep(-1);
 }
 $('play').onclick = function () { if (playing) stopPlay(); else { playing = true; $('play').textContent = 'Stop'; run(++gen); } };
@@ -371,7 +436,13 @@ $('twice').onclick = function () {
   if (ed().cols.length * 2 > C.MAX_STEPS) { say('Twice would be over ' + C.MAX_STEPS + ' steps.', 'warn'); return; }
   change(function (e) { e.cols = e.cols.concat(clone(e.cols)); });
 };
-$('clear').onclick = function () { change(function (e) { e.cols = [[]]; }); };
+$('clear').onclick = function () { change(function (e) { e.outs = outCols(e); e.cols = [[]]; }); };
+$('addOut').onclick = function () {
+  var l = $('outPick').value;
+  if (!isOut(l)) return;
+  if (outCols(ed()).indexOf(l) >= 0) { say(nameOf(l) + ' is already a column.', 'warn'); return; }
+  change(function (e) { e.outs = outCols(e).concat([l]).sort(byKey); });
+};
 $('reset').onclick = async function () {
   stopPlay(); delete edits[cur]; persist();
   if (car[cur] && mode !== 'offline') {
@@ -413,10 +484,12 @@ async function refresh() {
   if (r && Array.isArray(r.slots)) {
     connected = true; car = {};
     r.slots.forEach(function (s) { if (s.code) car[s.id] = s.code; });
+    if (Array.isArray(r.outputs)) { carOuts = r.outputs; renderPicker(); }
     Object.keys(edits).forEach(function (id) { if (codeOf(id, edits[id]) === car[id]) delete edits[id]; });
   } else if (mode === 'car') { connected = false; sendSay(r.error || 'No answer from the car', 'crit'); }
   render();
 }
+renderPicker();
 render();
 refresh();
 if (mode !== 'offline') setInterval(function () { if (!document.hidden) refresh(); }, 15000);

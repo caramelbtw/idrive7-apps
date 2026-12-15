@@ -101,7 +101,13 @@ function timing(p, k) {
   on = Math.max(40, Math.min(on, 500, step - 20));
   return { on, step };
 }
-const lampsOf = (p) => (p[4] === 'random' ? LAMPS : LAMPS.filter((l) => p[4].flat().includes(l)));
+const isOut = (l) => !!PatternCode.outputOf(l);
+const lampsOf = (p) => {
+  if (p[4] === 'random') return LAMPS;
+  const all = p[4].filter(Boolean).flat();
+  return LAMPS.filter((l) => all.includes(l)).concat([...new Set(all.filter(isOut))].sort((a, b) => PatternCode.outputOf(a) - PatternCode.outputOf(b)));
+};
+const lampName = (l) => (isOut(l) ? (custom[PatternCode.outputOf(l)] || NAMES[PatternCode.outputOf(l)] || 'OUT ' + l.slice(1)).toUpperCase() : LL[l]);
 const PAIR_LEAD_MS = 250;   // lamps of one step: each sent earlier stays lit longer, so they go out together
 function stepAt(p, i, prev) {
   if (p[4] !== 'random') return p[4][i % p[4].length];
@@ -134,10 +140,13 @@ async function run(g, preview) {
       last = lamp;
       const group = Array.isArray(lamp) ? lamp : [lamp];
       for (let k = 0; k < group.length; k++) {
-        if (!preview) await transport();                         // 2E D542: the BDC lights it for its time
+        if (!preview) await transport();                         // 2E D542 (the BDC lights it for its time), or 2F 03 for an output
         if (g !== gen || (brake && !preview)) break;
-        flash(group[k], preview ? tm.on : Math.min(500, tm.on + (group.length - 1 - k) * PAIR_LEAD_MS), !preview);
+        // an output stays on until it is handed back (2F 00): its flash time plus that command
+        flash(group[k], preview ? tm.on : isOut(group[k]) ? tm.on + 200 : Math.min(500, tm.on + (group.length - 1 - k) * PAIR_LEAD_MS), !preview);
       }
+      const nOut = group.filter(isOut).length;
+      if (nOut && !preview && g === gen && !brake) { await sleep(tm.on); for (let k = 0; k < nOut; k++) await transport(); }
       if (g !== gen) break;
     }
     const left = Math.max(tm.step, preview ? 200 : 0) - (performance.now() - at);
@@ -222,13 +231,16 @@ function strobePage(T, A, now) {
     txt(p[1], x + 20, y + 80, 17, DIM, 'pointer-events:none');
     const u = lampsOf(p);
     LAMPS.forEach((l, j) => el(`position:absolute;pointer-events:none;left:${x + 20 + j * 15 + (j >= 8 ? 8 : 0)}px;top:${y + 114}px;width:11px;height:11px;border-radius:3px;background:${u.includes(l) ? (act ? A : 'rgba(255,255,255,.7)') : 'rgba(255,255,255,.12)'}`));
+    const nOut = u.filter(isOut).length;
+    if (nOut) txt('+ ' + nOut + (nOut === 1 ? ' OUTPUT' : ' OUTPUTS'), x + 20, y + 143, 12, act ? A : 'rgba(255,255,255,.7)', 'font-weight:700;letter-spacing:1px;pointer-events:none');
   });
   btn(1056, 88, 340, 112, playing ? 'STOP' : 'PLAY', playing ? 'danger' : 'primary', 38, () => (playing ? stop() : play()));
   btn(1412, 88, 164, 112, previewing ? 'END' : 'PREVIEW', previewing ? 'warn' : 'ghost', 20, () => (previewing ? stopPreview() : preview()));
   lab('SPEED', 1056, 236);
   SPEEDS.forEach((s, i) => { const cur = Math.abs(speed - s[1]) < 0.05; btn(1056 + i * 106, 248, 96, 62, s[0], cur ? 'primary' : 'ghost', 22, () => { speed = s[1]; draw(); }); });
   const tm = timing(PATS[sel], speed);
-  [['FLASH ON', tm.on + ' ms'], ['STEP', (tm.step < 200 ? '~200' : tm.step) + ' ms']].forEach((s, i) => {
+  const floor = lampsOf(PATS[sel]).some(isOut) ? 400 + tm.on : 200;     // an output step: on, its flash, then handed back
+  [['FLASH ON', tm.on + ' ms'], ['STEP', (tm.step < floor ? '~' + floor : tm.step) + ' ms']].forEach((s, i) => {
     const bx = 1056 + i * 268;
     el(`position:absolute;left:${bx}px;top:326px;width:252px;height:80px;border-radius:10px;background:rgba(255,255,255,.05)`);
     lab(s[0], bx + 18, 352); txt(s[1], bx + 18, 390, 28, '#fff', 'font-weight:600');
@@ -236,10 +248,12 @@ function strobePage(T, A, now) {
   lab('LAMPS', 24, 438);
   const status = brake && playing ? ['Brake pedal pressed - strobe paused', WARN] : note ? [note, WARN] : ['BDC - ready', DIM];
   txt(status[0], 1176, 438, 17, status[1], 'width:400px;text-align:right');
-  const u = lampsOf(PATS[sel]);
-  LAMPS.forEach((l, j) => {
-    const x = 28 + j * 141, held = l === 'brake' && brake, on = held || lit[l] > now, ip = u.includes(l), lc = held ? CRIT : A;
-    const d = el(`left:${x}px;top:450px;width:133px;height:50px;border-radius:9px;background:${on ? lc : ip ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.035)'};color:${on ? contrast(lc) : ip ? '#fff' : wa(DIM, 0.5)};font-size:16px;letter-spacing:.5px;${on ? `outline:3px solid ${wa(lc, 0.45)};outline-offset:3px` : ''}`, LL[l]);
+  // every light function (unused ones dim); a pattern with outputs shows just the lamps it uses
+  const u = lampsOf(PATS[sel]), strip = u.some(isOut) ? u : LAMPS;
+  const lw = Math.min(133, Math.floor((1552 - (strip.length - 1) * 8) / strip.length)), lx0 = 24 + (1552 - (strip.length * lw + (strip.length - 1) * 8)) / 2;
+  strip.forEach((l, j) => {
+    const x = lx0 + j * (lw + 8), held = l === 'brake' && brake, on = held || lit[l] > now, ip = u.includes(l), lc = held ? CRIT : A;
+    const d = el(`left:${x}px;top:450px;width:${lw}px;height:50px;border-radius:9px;background:${on ? lc : ip ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.035)'};color:${on ? contrast(lc) : ip ? '#fff' : wa(DIM, 0.5)};font-size:${lw >= 100 ? 16 : 13}px;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${on ? `outline:3px solid ${wa(lc, 0.45)};outline-offset:3px` : ''}`, lampName(l));
     d.className = 'b';
   });
   if (guardsOff) txt('GUARDS OFF', 1320, 80, 15, CRIT, 'font-weight:600;letter-spacing:1.5px;width:200px;text-align:right');
@@ -292,7 +306,7 @@ window.addEventListener('message', (ev) => {
   if (!m || !m.lightshowAsk) return;
   let r;
   if (!phoneOn) r = { ok: false, error: 'Phone access is off on the car: turn it on on the Custom page' };
-  else if (m.op === 'state') r = { slots: SLOT_IDS.map((id, i) => ({ id, name: PATS[i][0], code: codes[id] || null })) };
+  else if (m.op === 'state') r = { slots: SLOT_IDS.map((id, i) => ({ id, name: PATS[i][0], code: codes[id] || null })), outputs: outs().map((n) => ({ n, name: custom[n] || '' })) };
   else if (m.op === 'apply') r = applyCode(String(m.body && m.body.code || ''));
   else if (m.op === 'remove') r = removeCode(String(m.body && m.body.slot || ''));
   else r = { ok: false, error: 'not found' };

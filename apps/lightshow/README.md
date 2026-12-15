@@ -78,6 +78,22 @@ Every pattern is also a **code** of capital letters and digits, 7 to 42 characte
 Code; **Have a code?** opens one, so you can keep codes or share them. Codes leave out I, L, O and U, and end
 in two check characters: a mistyped or swapped character is refused instead of flashing the wrong lamps.
 
+### Body controller outputs in patterns
+
+Besides the car's light functions, a pattern can flash any of the body controller's **outputs**: the same
+numbered outputs as the Manual page (`0B` = output 11, and so on). On the phone page pick one under
+**Output** and tap **+ Output column**: it gets a blue column, named the way you named it on the Manual page
+(Setup > output names), or "Output 0B" until you do. Which lamp is on which output depends on the car's
+coding, so name them from what you see on the Manual page.
+
+An output doesn't switch itself off like a light function does. Each flash is: output on, wait the flash
+time, hand it back (`2F <did> 03 <output> 01`, then `2F <did> 00 <output> 00`), so a step with an output
+takes at least its flash time plus two commands (about 400 ms more). Stop, the brake pedal, Max run and any
+error hand back every output at once; if the app itself dies, the body controller hands them back when the
+diagnostic session times out (a few seconds). The car refuses a code that uses an output it doesn't have.
+
+Codes with outputs are longer (8 to 80 characters). Codes without outputs are the same as before.
+
 Without the car the same page works in any browser and only makes codes:
 **[open the pattern page](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-patterns.html)**
 ([docs/lightshow-patterns.html](../../docs/lightshow-patterns.html), written by `node apps/lightshow/phone_page.js`).
@@ -127,6 +143,7 @@ Each flash is one **LEUCHTEN_FUNKTION** write to the BDC: `2E D542 00 <function>
 - `2F <4501 | E3B5> 00 <element> 00`: hand the output back to the car (returnControlToECU)
 
 The outputs are counted from the status read (`22 4500` / `22 E3B9`) at start: nothing is switched until you tap.
+Patterns use the same commands for their output lamps (see [Body controller outputs in patterns](#body-controller-outputs-in-patterns)).
 
 ## Control units
 

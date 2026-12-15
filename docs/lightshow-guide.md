@@ -109,6 +109,11 @@ internet is needed. Some phones warn that the network has no internet; tell them
 - The columns: PK park, TN turn signal, CN corner, HI high beam, FG front fogs, then the rear: BR brake, RV
   reverse, RF rear fog. Left lamps are on the left, right lamps on the right. The high beams and the front fogs
   only work as a pair: the car has no separate left and right for them.
+- **Outputs:** to use one of the body controller's outputs (the numbers on the Manual page, e.g. `0B` for the
+  left fog on a G01), pick it under **Output** and tap **+ Output column**. It gets a blue column with the name
+  you gave it on Setup. Use outputs for single lamps the light functions don't have, such as one fog on its
+  own, the tail lights or one reverse light. An output flash takes about 400 ms longer per step, because
+  each output is switched on and then handed back. Tap the heading of an empty output column to remove it.
 
 **6. Set the timing.** **Step** is how long each step lasts (100 to 250 ms) and **Flash on** how long each lamp
 stays lit in it. The Speed buttons on the car still make it faster or slower. The car sends one light command
@@ -132,7 +137,8 @@ the strobe: playing always happens on the car's screen.
 ## Pattern codes
 
 Every pattern has a **code** of capital letters and digits, for example `CC896MH550`. It holds the slot, the
-timing and every step. Built-in patterns come out at 8 to 19 characters, and the longest possible code is 42.
+timing and every step. Built-in patterns come out at 8 to 19 characters; a pattern with outputs can be up to
+80. Codes from before outputs existed still work and play the same lamps.
 
 - The code shows on the phone page under **Code**; **Copy code** copies it.
 - **Have a code?** opens one someone sent you. You can type it with or without spaces, in capitals or not.
@@ -158,6 +164,8 @@ outputs names (Rename), and pick a colour theme.
 | **Too many tries: wait a minute** | The phone sent too many wrong codes. Wait a minute and scan the QR code again. |
 | **Check the code: a character is wrong** | A character of a code was mistyped. Check it against the original. |
 | A pattern doesn't play on the car | Check Setup: Light functions must be Ready. |
+| **This car has no output ...** when sending | The pattern uses an output number this car's body controller doesn't have. |
+| **Stopped: BDC refused output ...** | The body controller wouldn't switch that output. Try it on the Manual page. |
 | The strobe stops by itself | Max run was reached (see Setup), or the brake pedal is held. |
 
 ## Removing it
