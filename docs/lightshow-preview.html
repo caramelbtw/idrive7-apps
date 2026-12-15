@@ -44,7 +44,7 @@ p.sub { margin: 0 0 16px; color: #8e9199; font-size: 14px; line-height: 1.5; }
   <span>Longest dark gap: <b id="mDark">-</b></span>
   <span>Run time: <b id="mRun">-</b></span>
 </div>
-<p class="note">Try: pick a pattern and press PLAY, change the speed or pattern while it plays, hold the brake pedal button, then STOP. The gear (top right) opens Setup: Max run uses - / +, and a double tap on Enabled / Disabled next to Guards switches the safety guards (240 and 480 s need them off). Rename cycles through a few names here; on the car it opens a list. The simulated phone below is the real phone page: on the car, Custom &gt; TURN ON shows a QR code, and the phone works once it has scanned it (here: Turn on and scan).</p>
+<p class="note">Try: pick a pattern and press PLAY, change the speed or pattern while it plays, hold the brake pedal button, then STOP. The gear (top right) opens Setup: Max run uses - / +, and a double tap on Enabled / Disabled next to Guards switches the safety guards (240 and 480 s need them off). Rename cycles through a few names here; on the car it opens a list. Custom &gt; ENTER CODE types a pattern code on the head unit (try H44SJK56BCPSSK8DX). The simulated phone below is the real phone page: on the car, Custom &gt; TURN ON shows a QR code, and the phone works once it has scanned it (here: Turn on and scan).</p>
 <div id="phoneBox">
   <div class="phone"><iframe id="phoneFrame" name="lightshow-preview" title="LightShow phone page (simulated phone)"></iframe>
     <div id="phoneOff"><div>Phone access is off on the car.<br>On the car, Custom &gt; TURN ON shows the QR code this phone scans.</div><button type="button" id="phoneOn">Turn on and scan</button></div>
@@ -191,7 +191,7 @@ function region(x, y, w, h, click) { el(`position:absolute;left:${x}px;top:${y}p
 function drawGear(T) {
   const on = page === 3, A = T.a;
   const d = el(`position:absolute;left:1536px;top:44px;width:40px;height:40px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:${on ? wa(A, 0.22) : 'rgba(255,255,255,.09)'};${on ? `outline:2px solid ${A};outline-offset:-2px` : ''}`, null, () => {
-    stopPreview(); if (page === 3) page = lastPage; else { lastPage = page; page = 3; } note = ''; draw();
+    stopPreview(); if (page === 3) page = lastPage; else { lastPage = page; page = 3; } note = ''; kb = null; draw();
   });
   const c = on ? A : '#fff';
   let teeth = '';
@@ -206,7 +206,7 @@ function draw() {
   ['STROBE', 'MANUAL', 'CUSTOM'].forEach((n, i) => {
     const on = i === page;
     const d = el(`left:${16 + i * 150}px;top:0;width:150px;height:36px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:600;letter-spacing:1.5px;color:${on ? '#fff' : DIM};${on ? `border-bottom:4px solid ${T.sel};background:${wa(T.sel, 0.15)}` : ''}`, n, () => {
-      stopPreview(); if (i !== 0 && playing) stop(); page = i; note = ''; draw();
+      stopPreview(); if (i !== 0 && playing) stop(); page = i; note = ''; kb = null; draw();
     });
     d.className = 't';
   });
@@ -322,8 +322,35 @@ function qrHtml(url, box) {
   }
   return qrCache.html;
 }
+let kb = null;
+const CODE_KEYS = ['1234567890', 'QWERTYP', 'ASDFGHJK', 'ZXCVBNM'];
+function typeCode(k) {
+  if (!kb) return;
+  if (k === 'back') kb.text = kb.text.slice(0, -1); else if (k === 'clear') kb.text = ''; else if (kb.text.length < 80) kb.text += k;
+  kb.error = ''; draw();
+}
+function codeKeyboard(T, A) {
+  const text = kb.text, d = PatternCode.decode(text);
+  lab('ENTER A PATTERN CODE', 24, 74);
+  el(`position:absolute;left:24px;top:86px;width:1140px;height:92px;border-radius:12px;background:rgba(255,255,255,.08);border:2px solid ${T.sel}`);
+  const g = text.replace(/(.{4})(?=.)/g, '$1 ').split(' '), lines = [g.slice(0, 10).join(' '), g.slice(10).join(' ')];
+  lines.forEach((s, i) => { const last = i === (lines[1] ? 1 : 0); if (s || last) txt(s, 46, 122 + i * 38, 28, '#fff', `font-weight:600;letter-spacing:2px;${last ? 'border-right:3px solid ' + A + ';padding-right:4px' : ''}`); });
+  const st = kb.error ? [kb.error, WARN]
+    : !text ? ['Type the code from the pattern page (the simulated phone below makes them)', DIM]
+    : d.ok ? [BASE[SLOT_IDS.indexOf(d.slot)][0] + ': ' + d.seq.length + (d.seq.length === 1 ? ' step' : ' steps') + ' - ready to apply', OK]
+    : d.short ? [text.length + ' characters - keep typing', DIM]
+    : ['Check the code: ' + d.error, WARN];
+  txt(st[0], 24, 206, 19, st[1]);
+  btn(1184, 86, 196, 92, 'CANCEL', 'ghost', 19, () => { kb = null; draw(); });
+  btn(1396, 86, 180, 92, 'APPLY', d.ok ? 'primary' : 'off', 21, () => { const r = applyCode(kb.text); if (r.ok) { kb = null; poke(); } else kb.error = r.error; draw(); });
+  CODE_KEYS.forEach((row, r) => row.split('').forEach((c, i) => btn(24 + i * 130, 222 + r * 60, 120, 52, c, 'ghost', 24, () => typeCode(c))));
+  btn(24 + 8 * 130, 282, 250, 52, 'DELETE', 'ghost', 18, () => typeCode('back'));
+  btn(24 + 8 * 130, 402, 250, 52, 'CLEAR', text ? 'ghost' : 'off', 18, () => typeCode('clear'));
+}
 function customPage(T, A) {
+  if (kb) { codeKeyboard(T, A); return; }
   lab('PHONE ACCESS', 24, 74);
+  btn(24, 402, 300, 52, 'ENTER CODE', 'ghost', 18, () => { kb = { text: '', error: '' }; note = ''; draw(); });
   const tx = 354;
   if (phoneOn) {
     const q = el('position:absolute;left:24px;top:88px;width:300px;height:300px', null, () => document.getElementById('phoneBox').scrollIntoView({ behavior: 'smooth' }));
@@ -349,7 +376,7 @@ function customPage(T, A) {
     txt(code ? code.replace(/(.{4})(?=.)/g, '$1 ') : 'Built-in', x + 16, y + 62, 15, DIM);
     if (code) btn(x + cw - 116, y + 19, 100, 44, 'REMOVE', 'ghost', 15, () => removeCode(id));
   });
-  txt(note || 'BDC - ready', 24, 482, 17, note ? DIM : DIM);
+  txt(note || 'BDC - ready', 24, 490, 17, DIM);
 }
 function setMaxRun(v) {
   if (v > GUARDED_MAX && !guardsOff) { note = v + ' s needs the safety guards off'; draw(); return; }
