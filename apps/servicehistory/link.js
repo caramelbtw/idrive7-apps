@@ -100,12 +100,17 @@ const NRC = { 0x10: 'rejected', 0x11: 'not supported', 0x12: 'not supported', 0x
     0x22: 'conditions not correct', 0x24: 'request out of sequence', 0x31: 'routine not available', 0x33: 'security access denied',
     0x72: 'write failed', 0x7E: 'not in this session', 0x7F: 'not in this session' };
 
-/** What an answer means: { ok, text }. erase: the answer to A080. */
+/**
+ * What an answer means: { ok, text }. erase: the answer to A080.
+ * The result table (01 OK .. 05) is the NBT EVO's; the MGU answers 00 after a write that works (confirmed on a car:
+ * the list in iDrive changes). So 00 and 01 both mean done, unless a byte after a 00 is one of the error codes.
+ */
 function verdict(u, erase) {
     if (!u) return { ok: false, text: 'The head unit did not answer' };
     if (u[0] === 0x7F) return { ok: false, text: 'The head unit refused (' + (NRC[u[2]] || 'NRC ' + hx(u[2])) + ')' };
-    const st = u[4];
-    if (st === undefined || st === 0x01) return { ok: true, text: erase ? 'The car\'s service history was erased' : 'Added to the service history' };
+    let st = u[4];
+    if (st === 0x00 && u[5] !== undefined && RESULT[u[5]]) st = u[5];
+    if (st === undefined || st === 0x00 || st === 0x01) return { ok: true, text: erase ? 'The car\'s service history was erased' : 'Added to the service history' };
     return { ok: false, text: 'The head unit did not ' + (erase ? 'erase it' : 'add it') + ' (' + (RESULT[st] || 'result ' + hx(st)) + ')' };
 }
 

@@ -2,7 +2,7 @@
   "id": "servicehistory",
   "title": "Service History",
   "description": "Add a service you did to the car's own Service history: today's date and the car's mileage, the services you pick",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "vendor": "custom",
   "loggingId": "OAA9",
   "iconGlyph": "wrench",

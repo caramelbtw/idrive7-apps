@@ -102,6 +102,35 @@ test('verdict reads the head unit\'s answer', () => {
     assert.match(verdict([0x71, 0x01, 0xA0, 0x81, 0x04]).text, /no write permission/);
     assert.match(verdict([0x7F, 0x31, 0x31]).text, /routine not available/);
     assert.match(verdict(null).text, /did not answer/);
+    // the MGU's answer to a write that works: 00, maybe with a byte after it
+    assert.strictEqual(verdict([0x71, 0x01, 0xA0, 0x81, 0x00]).ok, true);
+    assert.strictEqual(verdict([0x71, 0x01, 0xA0, 0x81, 0x00, 0x01]).ok, true);
+    assert.strictEqual(verdict([0x71, 0x01, 0xA0, 0x80, 0x00], true).ok, true);
+    assert.match(verdict([0x71, 0x01, 0xA0, 0x80, 0x00], true).text, /erased/);
+    assert.match(verdict([0x71, 0x01, 0xA0, 0x81, 0x00, 0x02]).text, /out of memory/);
+    assert.strictEqual(verdict([0x71, 0x01, 0xA0, 0x81, 0x00, 0x02]).ok, false);
+    assert.strictEqual(verdict([0x71, 0x01, 0xA0, 0x81, 0x00, 0x77]).ok, true);
+    assert.strictEqual(verdict([0x71, 0x01, 0xA0, 0x81, 0x06]).ok, false);
+});
+
+test('app: the MGU answers 00: the add is saved, the erase clears the list', async () => {
+    const sent = [];
+    const app = await runApp(vals(), sent, (a, sid, d) => [0x71, 0x01, 0xA0, d[2], 0x00], 61234, true);
+    await wait(20);
+    await press(app, 'item1'); await press(app, 'add'); await press(app, 'add');
+    await wait(300);
+    await app.shot('x');
+    assert.match(app.texts(), /Added to the service history/);
+    const saved = () => JSON.parse(fs.readFileSync(path.join(app.ctx.dataDir, 'added.json'), 'utf8'));
+    assert.strictEqual(saved().length, 1);
+    let rec = await app.shot('x');
+    const g = () => rec.targets.find((x) => x.key === 'gear').run();
+    g(); rec = await app.shot('x'); g(); rec = await app.shot('x'); g();
+    await press(app, 'wipeOpen'); await press(app, 'wipe'); await press(app, 'wipe');
+    await wait(300);
+    await app.shot('x');
+    assert.match(app.texts(), /service history was erased/);
+    assert.deepStrictEqual(saved(), []);
 });
 
 /* ---------- a fake head unit: every request recorded ---------- */
