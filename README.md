@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="#readiness">Readiness</a> · <a href="#lightshow">LightShow</a> · <a href="#service-history">Service History</a> · <a href="#apex-hud">Apex HUD</a> · <a href="#probe">Probe</a>
+  <a href="#readiness">Readiness</a> · <a href="#lightshow">LightShow</a> · <a href="#blackout">Blackout</a> · <a href="#service-history">Service History</a> · <a href="#apex-hud">Apex HUD</a> · <a href="#probe">Probe</a>
 </p>
 
 ## Readiness
@@ -49,6 +49,28 @@ the pattern, send it. For private property only.
 **[Try it in your browser](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)**
 (every page, a simulated car and a simulated phone) · [guide](docs/lightshow-guide.md) ·
 [more about LightShow](apps/lightshow/README.md)
+
+## Blackout
+
+<p align="center">
+  <img src="docs/screens/blackout-1-idle.png" alt="Blackout idle: a single BLACKOUT button in the center of the screen" width="100%">
+</p>
+
+One tap kills every light on the car. It forces all body controller outputs off (exterior and interior), dims
+the dashboard backlight through the instrument cluster, and closes the sunroof. When you restore, the lights
+and dashboard go back to normal — the sunroof stays closed. No time limit: it stays blacked out until you
+hit Restore or Stop. For private property only.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screens/blackout-2-active.png" alt="Blackout active: 32 lights off, dashboard and sunroof closed, with a RESTORE button"><br><b>Active</b>: 32 outputs blacked out + dashboard off + sunroof closed</td>
+<td width="50%"><img src="docs/screens/blackout-4-setup.png" alt="Setup page: connection status, diagnostics stats, state"><br><b>Setup</b>: BDC, FZD and KOMBI connection, diagnostics stats, current state</td>
+</tr>
+</table>
+
+<sub>Pictured with a simulated car.</sub>
+
+**[The app's code](apps/blackout/)**
 
 ## Service History
 
