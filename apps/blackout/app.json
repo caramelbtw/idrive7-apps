@@ -1,0 +1,36 @@
+{
+  "id": "blackout",
+  "title": "Blackout",
+  "description": "One-tap blackout: kills all lights, dims dashboard, closes sunroof",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OAB3",
+  "iconGlyph": "blackout",
+  "mguHmi": ["ID7", "ID8"],
+  "requires": { "idrive7-renderd": "2.1.18", "mgu-inputgate": "1.1.0" },
+  "signals": {
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": ["sendTasuRequest"],
+      "_broadcasts": ["sendTasuResponse"]
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Blackout",
+      "buttons": [
+        ["BTN_REFRESH", "Refresh"],
+        ["BTN_STOP", "Stop"],
+        ["BTN_SETTINGS", "Settings"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "guards_off", "label": "Safety guards", "type": "choice", "default": "no", "hidden": true,
+     "options": [["no", "Enabled (recommended)"], ["yes", "Disabled (private property only)"]]},
+    {"key": "renderer", "label": "Renderer", "type": "choice", "default": "auto",
+     "options": [["auto", "GPU 60 fps (default)"], ["software", "Software"]]}
+  ]
+}
