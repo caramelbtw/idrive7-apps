@@ -17,6 +17,7 @@ var PatternCode = require('./code');
 var QR = require('./qr');
 var PhoneAccess = require('./phone').PhoneAccess;
 var PHONE_PORT = require('./phone').PORT;
+var Phone = require('./phone');
 var phonePage = require('./phone_page').page;
 
 var fs = require('fs');
@@ -558,10 +559,11 @@ mgu.run({
             if (phone.on) {
                 drawQr(cv, qx, qy, box, phone.url);
                 cv.text('Scan with your phone', tx, 118, 26, t.text, { font: 'bold' });
-                ['1   Join the car\'s Wi-Fi on the phone', '2   Scan this QR code', '3   Make a pattern, then Send to car'].forEach(function (s, i) {
+                var onHotspot = phone.host !== Phone.WIFI_ADDR;     // the head unit joined the phone's hotspot
+                [onHotspot ? '1   Use the phone whose hotspot the car is on' : '1   Join the car\'s Wi-Fi on the phone', '2   Scan this QR code', '3   Make a pattern, then Send to car'].forEach(function (s, i) {
                     cv.text(s, tx, 162 + i * 36, 19, t.text);
                 });
-                cv.text(phone.host + ':' + PHONE_PORT, tx, 290, 16, t.dim);
+                cv.text(fit(cv, (phone.hosts.length ? phone.hosts : [phone.host]).map(function (h) { return h + ':' + PHONE_PORT; }).join('   '), 16, 520), tx, 290, 16, t.dim);
                 cv.text('A new code each time; off after 15 min unused', tx, 316, 16, t.dim);
                 button(cv, t, tx, 340, 220, 48, 'TURN OFF', 'ghost', 18, function () { phone.stop(); note = 'Phone access off'; changed(); });
             } else {

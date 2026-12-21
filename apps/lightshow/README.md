@@ -104,8 +104,10 @@ Without the car the same page works in any browser and only makes codes:
 
 Phone access, the way [mgu-store](https://github.com/robertnisipeanu/mgu-store) does its phone page:
 
-- The app's own small web server listens only on the car's Wi-Fi address (172.16.222.97), port 8471, and never
-  on the car's internal networks. It is off until you turn it on, and turns itself off after 15 minutes unused.
+- The app's own small web server listens only on Wi-Fi addresses, port 8471, and never on the car's internal
+  networks: the car's own Wi-Fi (172.16.222.97) and, when the head unit has joined your phone's hotspot, its
+  address on that hotspot (read from mgu-store's uplink status, or the Wi-Fi interface). The QR code shows the
+  hotspot address when there is one. It is off until you turn it on, and turns itself off after 15 minutes unused.
 - The QR code carries a new random access token each time (after the `#`, so it isn't sent to any site).
   Requests without it are refused; after 10 wrong tokens in a minute an address is locked out for that minute.
 - The phone can only read the slots, put a pattern code in a slot or put the built-in back. It can't switch any

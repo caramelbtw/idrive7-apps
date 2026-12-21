@@ -3,8 +3,10 @@
  * phone.js - phone access: a small web server on the car's Wi-Fi that serves the pattern page (phone_page.js).
  * The Custom page turns it on and shows its address as a QR code, with a new random token after the #.
  *
- * - Listens only on the car's Wi-Fi address (172.16.222.97, the one wireless CarPlay / Android Auto join),
- *   never on the car's internal networks, on port 8471 (mgu-store's phone page uses 8470).
+ * - Listens only on Wi-Fi addresses, never on the car's internal networks, on port 8471 (mgu-store's phone
+ *   page uses 8470): the car's own Wi-Fi (172.16.222.97, the one wireless CarPlay / Android Auto join) and,
+ *   when the head unit has joined a phone's hotspot, its address on that hotspot. The QR code shows the
+ *   hotspot address first, as the phone can't reach 172.16.222.97 from its own hotspot.
  * - Every /api request needs "Authorization: Bearer <token>"; 10 wrong tokens a minute from one address
  *   and it gets 429 for the rest of that minute.
  * - Three things only: read the slots, put a pattern code in a slot, put the built-in back. The phone
@@ -17,23 +19,42 @@ var crypto = require('crypto');
 
 var PORT = 8471;
 var WIFI_ADDR = '172.16.222.97';
+var UPLINK_STATUS = '/run/mgu-uplink/status.json';   // mgu-store's uplink: wifi.ip is the head unit's address on the phone's hotspot
 var IDLE_MS = 15 * 60 * 1000;
 var FAIL_MAX = 10, FAIL_WINDOW_MS = 60 * 1000;
 var BODY_MAX = 2048;
 
-/** The car's Wi-Fi address: 172.16.222.97 if the unit has it, else a Wi-Fi-named interface's IPv4; null if none. */
-function wifiAddress() {
-    if (process.env.LIGHTSHOW_PHONE_HOST) return process.env.LIGHTSHOW_PHONE_HOST;    // testing off the car
-    var ifs = os.networkInterfaces(), named = null;
+/** The head unit's address on a phone's hotspot, from mgu-store's uplink status; '' if none or unreadable. */
+function uplinkAddress(fs, file) {
+    try {
+        var st = JSON.parse(fs.readFileSync(file || UPLINK_STATUS, 'utf8')), ip = st && st.wifi && st.wifi.ip;
+        return typeof ip === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? ip : '';
+    } catch (e) { return ''; }
+}
+
+/**
+ * The Wi-Fi addresses to listen on, the one for the QR code first: the head unit's address on a phone's
+ * hotspot (mgu-store's uplink status, or any other Wi-Fi-named interface's IPv4), then 172.16.222.97.
+ * Only addresses the unit really has; [] if none.
+ */
+function wifiAddresses(env) {
+    env = env || {};
+    if (process.env.LIGHTSHOW_PHONE_HOST) return [process.env.LIGHTSHOW_PHONE_HOST];    // testing off the car
+    var ifs = env.ifs || os.networkInterfaces(), local = {}, wifi = [];
     Object.keys(ifs).forEach(function (name) {
         (ifs[name] || []).forEach(function (a) {
             if (a.family !== 'IPv4' && a.family !== 4) return;
-            if (a.address === WIFI_ADDR) named = named === WIFI_ADDR ? named : WIFI_ADDR;
-            else if (!named && !a.internal && /^(wlan|uap|wl|ap)\d/i.test(name)) named = a.address;
+            local[a.address] = true;
+            if (a.address !== WIFI_ADDR && !a.internal && /^(wlan|uap|wl|ap)\d/i.test(name)) wifi.push(a.address);
         });
     });
-    return named;
+    var up = uplinkAddress(env.fs || require('fs'), env.statusFile), out = [];
+    if (up && local[up] && up !== WIFI_ADDR) out.push(up);
+    wifi.forEach(function (a) { if (out.indexOf(a) < 0) out.push(a); });
+    if (local[WIFI_ADDR]) out.push(WIFI_ADDR);
+    return out;
 }
+function wifiAddress() { return wifiAddresses()[0] || null; }
 
 /**
  * opts: { log, page() -> html, state() -> {slots}, apply(code) -> {ok, ...}, remove(slot) -> {ok, ...}, onChange() }
@@ -45,7 +66,8 @@ function PhoneAccess(opts) {
     this.host = '';
     this.error = '';
     this.lastUse = 0;
-    this._server = null;
+    this._servers = [];
+    this.hosts = [];
     this._token = '';
     this._fails = {};
     this._idle = null;
@@ -53,35 +75,56 @@ function PhoneAccess(opts) {
 
 PhoneAccess.prototype.start = function () {
     var self = this, o = this.opts;
-    if (this.on) return;
+    if (this.on || this._servers.length) return;
     this.error = '';
-    var host = wifiAddress();
-    if (!host) { this.error = 'Car Wi-Fi not found: turn on the car\'s Wi-Fi hotspot'; o.onChange(); return; }
+    var hosts = wifiAddresses();
+    if (!hosts.length) { this.error = 'No Wi-Fi found: turn on the car\'s Wi-Fi, or join your phone\'s hotspot'; o.onChange(); return; }
     this._token = crypto.randomBytes(12).toString('hex');
     this._fails = {};
-    var server = http.createServer(function (req, res) { self._handle(req, res); });
-    server.on('error', function (e) {
-        o.log.warn('phone access: ' + (e && e.message || e));
-        self.error = e && e.code === 'EADDRINUSE' ? 'Port ' + PORT + ' is in use' : 'Could not listen on ' + host + ' (' + (e && e.code || e) + ')';
-        self.stop();
-    });
-    server.listen(PORT, host, function () {
+    var pending = hosts.length, up = [], errs = [], token = this._token;
+    function settled() {
+        if (--pending > 0) return;
+        if (self._token !== token) return;        // turned off (or on again) while starting: stop() closed these
+        if (!up.length) {
+            var e = errs[0] || {};
+            self.error = e.code === 'EADDRINUSE' ? 'Port ' + PORT + ' is in use' : 'Could not listen on ' + hosts.join(', ') + ' (' + (e.code || e.message || e) + ')';
+            self.stop(); o.onChange(); return;
+        }
+        up.sort(function (a, b) { return hosts.indexOf(a) - hosts.indexOf(b); });
         self.on = true;
-        self.host = host;
-        self.url = 'http://' + host + ':' + PORT + '/#' + self._token;
+        self.hosts = up;
+        self.host = up[0];
+        self.url = 'http://' + up[0] + ':' + PORT + '/#' + self._token;
         self.lastUse = Date.now();
-        o.log.info('phone access on at http://' + host + ':' + PORT + '/');
+        o.log.info('phone access on at ' + up.map(function (h) { return 'http://' + h + ':' + PORT + '/'; }).join(' and '));
         o.onChange();
+    }
+    hosts.forEach(function (host) {
+        var server = http.createServer(function (req, res) { self._handle(req, res); }), done = false;
+        server.on('error', function (e) {
+            o.log.warn('phone access on ' + host + ': ' + (e && e.message || e));
+            if (done) return;
+            done = true; errs.push(e);
+            self._servers = self._servers.filter(function (s) { return s !== server; });
+            settled();
+        });
+        server.listen(PORT, host, function () {
+            done = true;
+            if (self._token !== token) { try { server.close(); } catch (e) { /* closed */ } return; }    // turned off meanwhile
+            up.push(host); settled();
+        });
+        self._servers.push(server);
     });
-    this._server = server;
     this._idle = setInterval(function () {
         if (self.on && Date.now() - self.lastUse > IDLE_MS) { o.log.info('phone access off: 15 min unused'); self.stop(); }
     }, 30000);
 };
 
 PhoneAccess.prototype.stop = function () {
-    var was = this.on || this._server;
-    if (this._server) { try { this._server.close(); } catch (e) { /* closed */ } this._server = null; }
+    var was = this.on || this._servers.length;
+    this._servers.forEach(function (s) { try { s.close(); } catch (e) { /* closed */ } });
+    this._servers = [];
+    this.hosts = [];
     if (this._idle) { clearInterval(this._idle); this._idle = null; }
     this.on = false;
     this.url = '';
@@ -143,4 +186,4 @@ PhoneAccess.prototype._handle = function (req, res) {
     });
 };
 
-module.exports = { PhoneAccess: PhoneAccess, wifiAddress: wifiAddress, PORT: PORT, WIFI_ADDR: WIFI_ADDR };
+module.exports = { PhoneAccess: PhoneAccess, wifiAddress: wifiAddress, wifiAddresses: wifiAddresses, uplinkAddress: uplinkAddress, PORT: PORT, WIFI_ADDR: WIFI_ADDR };
