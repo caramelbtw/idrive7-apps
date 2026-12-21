@@ -1,0 +1,35 @@
+<!-- accent: #ff3b30 -->
+<defs>
+  <radialGradient id="b-glow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0.3" stop-color="#ff3b30" stop-opacity="0"/>
+    <stop offset="0.7" stop-color="#ff3b30" stop-opacity="0.4"/>
+    <stop offset="1" stop-color="#ff3b30" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="b-ring" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ff8a80"/>
+    <stop offset="0.35" stop-color="#ff3b30"/>
+    <stop offset="0.7" stop-color="#c41a10"/>
+    <stop offset="1" stop-color="#6e0a04"/>
+  </linearGradient>
+  <linearGradient id="b-stem" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff"/>
+    <stop offset="0.5" stop-color="#ff8a80"/>
+    <stop offset="1" stop-color="#ff3b30"/>
+  </linearGradient>
+  <filter id="b-blur" x="-50%" y="-50%" width="200%" height="200%">
+    <feGaussianBlur stdDeviation="5"/>
+  </filter>
+  <filter id="b-blur2" x="-30%" y="-30%" width="160%" height="160%">
+    <feGaussianBlur stdDeviation="2"/>
+  </filter>
+</defs>
+<!-- outer glow -->
+<circle cx="70" cy="72" r="48" fill="#ff3b30" filter="url(#b-blur)" opacity="0.45"/>
+<!-- power symbol: open ring -->
+<path d="M44.5 46 A36 36 0 1 0 95.5 46" fill="none" stroke="#ff3b30" stroke-width="9" stroke-linecap="round" filter="url(#b-blur2)" opacity="0.6"/>
+<path d="M44.5 46 A36 36 0 1 0 95.5 46" fill="none" stroke="url(#b-ring)" stroke-width="7" stroke-linecap="round"/>
+<!-- power symbol: vertical stem -->
+<rect x="66" y="22" width="8" height="38" rx="4" fill="#ff3b30" filter="url(#b-blur2)" opacity="0.6"/>
+<rect x="66.5" y="22" width="7" height="38" rx="3.5" fill="url(#b-stem)"/>
+<!-- subtle highlight on the ring -->
+<path d="M48 50 A33 33 0 0 1 92 50" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" opacity="0.15"/>
