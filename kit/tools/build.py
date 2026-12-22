@@ -626,6 +626,10 @@ def build(app_id, language='en', preview_only=False):
     # impl.background runs then, without screens
     if spec.get('autostart'):
         pkg['mguAppStartType'] = 'autostart'
+    # app.json "internet": mgu-store's mgu-uplink gives the app internet (its package says so, as the Store's
+    # apps do; deploy/mgu-app-install.sh lists it in /var/opt/mgu-uplink/apps.d)
+    if spec.get('internet'):
+        pkg['mguInternet'] = True
     json.dump(pkg, open(os.path.join(src, 'package.json'), 'w', encoding='utf-8', newline='\n'), indent=2)
     json.dump(manifest, open(os.path.join(src, 'manifest.json'), 'w', encoding='utf-8', newline='\n'), indent=2)
     shutil.copy(os.path.join(KIT, 'platform', 'permissions.json'), os.path.join(src, 'permissions.json'))

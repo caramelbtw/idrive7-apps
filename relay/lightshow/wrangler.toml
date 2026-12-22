@@ -1,0 +1,18 @@
+# LightShow relay: deploy with `npx wrangler deploy` from this folder (README.md).
+# Nothing secret goes in this file: no account_id, no tokens. Wrangler keeps your login in your user
+# folder, outside the repository.
+name = "lightshow-relay"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+# the pattern page, as text (written by `node apps/lightshow/phone_page.js`)
+rules = [{ type = "Text", globs = ["**/*.html"], fallthrough = false }]
+
+[[durable_objects.bindings]]
+name = "BOX"
+class_name = "Box"
+
+# SQLite-backed Durable Objects are on the Workers free plan
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Box"]

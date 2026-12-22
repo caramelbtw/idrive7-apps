@@ -1,15 +1,14 @@
 'use strict';
 /**
  * phone_page.js - the page your phone opens from the Custom page's QR code: make a pattern for any of the
- * eight slots and send it to the car, or make a code to keep or share. The car serves it (phone.js); the same
- * page, written out by `node apps/lightshow/phone_page.js`, is docs/lightshow-patterns.html, where it only
- * makes codes (or, inside the interactive preview, talks to the simulated car).
+ * eight slots and send it to the car, or make a code to keep or share. The LightShow relay serves it
+ * (relay/lightshow); `node apps/lightshow/phone_page.js` writes it there as page.html and as
+ * docs/lightshow-patterns.html, where it only makes codes (or, inside the interactive preview, talks to the
+ * simulated car).
  *
- * It talks to the car with:
- *   GET  /api/state                -> { slots: [{ id, name, code | null }] }
- *   POST /api/apply  { code }      -> { ok, slot, name } | { ok: false, error }
- *   POST /api/remove { slot }      -> { ok }
- * each with "Authorization: Bearer <token>", the token from the QR code (after the #).
+ * Opened from the QR code (https://<relay>/#<box>) it reaches the car through the relay (phone.js):
+ *   GET  /box/<box>/state                 -> { ok, online, slots: [{ id, name, code | null }], outputs, done }
+ *   POST /box/<box>/send { op, code|slot } -> { ok, id }; the car's answer then shows up in state.done
  */
 
 /** The page, with code.js's source and the built-in patterns (id, name, description, on, step, seq) in it. */
@@ -202,8 +201,8 @@ function outCols(e) {
 }
 
 /* ---- how this page reaches the car ---- */
-var hash = location.hash.slice(1), mode, token = '';
-if (/^[0-9a-f]{16,64}$/.test(hash) && /^https?:$/.test(location.protocol)) { mode = 'car'; token = hash; }
+var hash = location.hash.slice(1), mode, box = '';
+if (/^[a-z2-7]{26}$/.test(hash) && /^https?:$/.test(location.protocol)) { mode = 'car'; box = hash; }
 else if ((hash === 'preview' || window.name === 'lightshow-preview') && window.parent !== window) mode = 'preview';
 else mode = 'offline';
 var asks = {}, askN = 0;
@@ -220,14 +219,35 @@ function api(op, body) {
       setTimeout(function () { if (asks[id]) { delete asks[id]; resolve({ ok: false, error: 'The car did not answer' }); } }, 5000);
     });
   }
-  var opt = { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' };
-  if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-  return fetch('/api/' + op, opt).then(function (r) {
-    return r.json().catch(function () { return {}; }).then(function (j) {
-      if (r.ok) return j;
-      return { ok: false, error: r.status === 401 ? 'Phone access was turned off or restarted: scan the QR code on the car again' : r.status === 429 ? 'Too many tries: wait a minute' : (j.error || 'The car said ' + r.status) };
+  // through the relay: the car posts every few seconds, so a request is answered in state.done a little later
+  function call(method, op, data) {
+    var opt = { method: method, cache: 'no-store' };
+    if (data) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(data); }
+    return fetch('/box/' + box + '/' + op, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return r.ok ? j : { ok: false, error: j.error || 'The relay said ' + r.status }; });
+    }).catch(function () { return { ok: false, error: 'No internet on the phone' }; });
+  }
+  if (op === 'state') {
+    return call('GET', 'state').then(function (j) {
+      if (!j.ok) return j;
+      if (!j.online) return { ok: false, error: 'The car is offline: turn phone access on in LightShow (the car needs internet through your hotspot)' };
+      return j;
     });
-  }).catch(function () { return { ok: false, error: 'No connection to the car: is the phone still on the car Wi-Fi?' }; });
+  }
+  return call('POST', 'send', op === 'apply' ? { op: 'apply', code: body.code } : { op: 'remove', slot: body.slot }).then(function (j) {
+    if (!j.ok) return j;
+    var id = j.id, until = Date.now() + 40000;
+    return new Promise(function (resolve) {
+      (function look() {
+        call('GET', 'state').then(function (s) {
+          var d = s.ok && (s.done || []).filter(function (x) { return x.id === id; })[0];
+          if (d) return resolve(d.ok ? { ok: true, slot: d.slot, name: d.name } : { ok: false, error: d.error || 'The car did not take it' });
+          if (Date.now() > until) return resolve({ ok: false, error: 'The car has not picked it up: is phone access still on, with internet?' });
+          setTimeout(look, 1500);
+        });
+      })();
+    });
+  });
 }
 
 /* ---- state ---- */
@@ -254,7 +274,7 @@ function renderHead() {
   else if (mode === 'preview') { chip.textContent = 'Simulated car'; chip.className = 'chip ok'; }
   else { chip.textContent = 'Not connected'; chip.className = 'chip'; }
   $('lead').textContent = mode === 'offline'
-    ? 'Makes a code for one of LightShow\'s eight pattern slots. To send it straight to the car, scan the QR code on the app\'s Custom page with your phone on the car\'s Wi-Fi.'
+    ? 'Makes a code for one of LightShow\'s eight pattern slots. To send it straight to the car, scan the QR code on the app\'s Custom page, or type the code there with ENTER CODE.'
     : 'Pick a slot, change its steps and timing, watch it below, then Send to car. The car keeps it until you put the built-in back.';
 }
 function renderSlots() {
@@ -492,7 +512,7 @@ async function refresh() {
 renderPicker();
 render();
 refresh();
-if (mode !== 'offline') setInterval(function () { if (!document.hidden) refresh(); }, 15000);
+if (mode !== 'offline') setInterval(function () { if (!document.hidden) refresh(); }, mode === 'car' ? 10000 : 15000);
 })();
 </script>
 </body>
@@ -507,7 +527,8 @@ if (require.main === module) {
     var S = require('./strobe');
     var html = page(fs.readFileSync(path.join(__dirname, 'code.js'), 'utf8'), S.BUILTIN)
         .replace('<title>LightShow patterns</title>', '<title>LightShow patterns</title>\n<!-- written by apps/lightshow/phone_page.js: change that file, then run it again -->');
-    var out = path.join(__dirname, '..', '..', 'docs', 'lightshow-patterns.html');
-    fs.writeFileSync(out, html);
-    console.log('wrote ' + out + ' (' + html.length + ' bytes)');
+    [path.join(__dirname, '..', '..', 'docs', 'lightshow-patterns.html'), path.join(__dirname, '..', '..', 'relay', 'lightshow', 'page.html')].forEach(function (out) {
+        fs.writeFileSync(out, html);
+        console.log('wrote ' + out + ' (' + html.length + ' bytes)');
+    });
 }

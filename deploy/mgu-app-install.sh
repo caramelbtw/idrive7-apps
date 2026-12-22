@@ -183,6 +183,22 @@ custom_list() {    # custom_list add|del <id>  - maintain custom_apps.json
     chown 12201:12201 "$CUSTOM" 2>/dev/null; chmod 660 "$CUSTOM" 2>/dev/null
 }
 
+# internet for apps whose package says "mguInternet": true (app.json "internet"), as mgu-store's deploy
+# tool does it: an empty file named for the app in mgu-uplink's apps.d (native/mgu-uplink/README.md,
+# "Config"); mgu-uplink picks it up within seconds. Without mgu-uplink installed there is nothing to do.
+UPLINK_APPS=/var/opt/mgu-uplink/apps.d
+uplink_list() {    # uplink_list <id> <package.json>
+    if grep -q '"mguInternet": *true' "$2" 2>/dev/null; then
+        if [ -d /var/opt/mgu-uplink ]; then
+            mkdir -p "$UPLINK_APPS" && : > "$UPLINK_APPS/$1" && say "  internet: listed in $UPLINK_APPS (mgu-uplink)"
+        else
+            warn "$1 wants internet, but mgu-uplink (MGU Store) is not installed: phone access won't work"
+        fi
+    else
+        rm -f "$UPLINK_APPS/$1"
+    fi
+}
+
 patch_active() { grep -q " $MAINJS " /proc/mounts; }
 
 patch_mainapp() {
@@ -431,6 +447,7 @@ install_one() {
     printf '{"userId":%s,"provisioningCache":{"-allowed":"true","-appStartType":"manually","-enabled":"true","-userLoginRequired":"false","-updateMechanism":"PLATFORM"},"configStateQueueIndex":null,"installationSource":"PREINSTALLED"}' "$u" > "$REG/$id.json"
     chown 12201:12201 "$REG/$id.json"; chmod 660 "$REG/$id.json"
     custom_list add "$id"
+    uplink_list "$id" "$top/source/package.json"
     CHANGED=1
     say "installed $id $ver -> $top"
     rm -rf "$TMP"
@@ -449,6 +466,7 @@ uninstall_one() {
     sed -i "/^$u=$id\$/d" "$UIDS"
     rm -f "$REG/$id.json"
     custom_list del "$id"
+    rm -f "$UPLINK_APPS/$id"
     rm -rf "$OAP/oap_$u"
     CHANGED=1
     say "removed $id (uid $u)"
@@ -491,7 +509,7 @@ restore() {
     sed 's/\r//' "$UIDS" | while IFS='=' read -r u id || [ -n "$u" ]; do
         [ -n "$u" ] || continue
         if ! grep -q "^$u=$id\$" "$B/uids.txt" && is_ours "$id" "$u"; then
-            say "  removing $id (uid $u)"; rm -rf "$OAP/oap_$u"
+            say "  removing $id (uid $u)"; rm -rf "$OAP/oap_$u"; rm -f "$UPLINK_APPS/$id"
         fi
     done
     cp -p "$B/uids.txt" "$UIDS"

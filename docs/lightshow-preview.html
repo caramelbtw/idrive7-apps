@@ -51,8 +51,8 @@ p.sub { margin: 0 0 16px; color: #8e9199; font-size: 14px; line-height: 1.5; }
   </div>
   <div class="phoneside">
     <h2>Your phone, simulated</h2>
-    <p>This is the page the car serves to your phone after you scan its QR code (the real page, apps/lightshow/phone_page.js). Pick a slot, tap lamps into steps, set the timing, Play to watch it, then <b>Send to car</b>: the car screen above shows it on Custom (Your patterns) and on Strobe with a MINE tag, ready to play.</p>
-    <p>Each pattern also has a code (capital letters and digits) to keep or share; Have a code? opens one. On the car the phone has to be on the car's Wi-Fi, and phone access turns itself off after 15 minutes unused.</p>
+    <p>This is the page your phone opens from the car's QR code, served by the LightShow relay (the real page, apps/lightshow/phone_page.js). Pick a slot, tap lamps into steps, set the timing, Play to watch it, then <b>Send to car</b>: the car screen above shows it on Custom (Your patterns) and on Strobe with a MINE tag, ready to play.</p>
+    <p>Each pattern also has a code (capital letters and digits) to keep or share; Have a code? opens one. On the car it goes through the relay (the car needs internet through mgu-uplink on your phone's hotspot), and phone access turns itself off after 15 minutes unused.</p>
   </div>
 </div>
 </main>
@@ -300,7 +300,7 @@ function setPhone(on) {
   poke();
   note = on ? '' : 'Phone access off'; draw();
 }
-// the simulated phone's requests (postMessage from the iframe instead of HTTP on the car's Wi-Fi)
+// the simulated phone's requests (postMessage from the iframe instead of through the relay)
 window.addEventListener('message', (ev) => {
   const m = ev.data;
   if (!m || !m.lightshowAsk) return;
@@ -354,17 +354,17 @@ function customPage(T, A) {
   const tx = 354;
   if (phoneOn) {
     const q = el('position:absolute;left:24px;top:88px;width:300px;height:300px', null, () => document.getElementById('phoneBox').scrollIntoView({ behavior: 'smooth' }));
-    q.innerHTML = qrHtml('http://172.16.222.97:8471/#' + phoneToken, 300);
+    q.innerHTML = qrHtml('https://lightshow-relay.example.workers.dev/#' + phoneToken, 300);
     txt('Scan with your phone', tx, 118, 26, '#fff', 'font-weight:600');
-    ["1   Join the car's Wi-Fi on the phone", '2   Scan this QR code', '3   Make a pattern, then Send to car'].forEach((s, i) => txt(s, tx, 162 + i * 36, 19, '#fff'));
-    txt('172.16.222.97:8471', tx, 290, 16, DIM);
+    ['1   Scan this QR code with your phone', '2   Make a pattern, then Send to car', '3   The car takes it in a few seconds'].forEach((s, i) => txt(s, tx, 162 + i * 36, 19, '#fff'));
+    txt('Car online - phone connected', tx, 290, 16, OK);
     txt('A new code each time; off after 15 min unused', tx, 316, 16, DIM);
     btn(tx, 340, 220, 48, 'TURN OFF', 'ghost', 18, () => setPhone(false));
   } else {
     el('position:absolute;left:24px;top:88px;width:300px;height:300px;border-radius:12px;background:rgba(255,255,255,.05)');
     txt('Off', 174, 248, 28, wa(DIM, 0.7), 'font-weight:600;transform:translateX(-50%)');
     txt('Make patterns on your phone', tx, 118, 26, '#fff', 'font-weight:600');
-    ['Turn phone access on and scan the QR code', "with your phone on the car's Wi-Fi. Your", 'patterns take the place of built-in ones.'].forEach((s, i) => txt(s, tx, 162 + i * 30, 19, DIM));
+    ['Turn phone access on and scan the QR code.', 'The car needs internet (mgu-uplink on your', "phone's hotspot). Or use ENTER CODE."].forEach((s, i) => txt(s, tx, 162 + i * 30, 19, DIM));
     btn(tx, 340, 260, 48, 'TURN ON', 'primary', 18, () => setPhone(true));
   }
   lab('YOUR PATTERNS', 900, 74);

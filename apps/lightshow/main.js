@@ -16,9 +16,6 @@ var CoderLink = require('./link').CoderLink;
 var PatternCode = require('./code');
 var QR = require('./qr');
 var PhoneAccess = require('./phone').PhoneAccess;
-var PHONE_PORT = require('./phone').PORT;
-var Phone = require('./phone');
-var phonePage = require('./phone_page').page;
 
 var fs = require('fs');
 var path = require('path');
@@ -113,13 +110,9 @@ mgu.run({
             slotChanged(i);
             return { ok: true, slot: id, name: S.BUILTIN[i].name };
         }
-        var pageHtml = null;
         var phone = new PhoneAccess({
             log: log,
-            page: function () {
-                if (!pageHtml) pageHtml = phonePage(fs.readFileSync(path.join(__dirname, 'code.js'), 'utf8'), S.BUILTIN);
-                return pageHtml;
-            },
+            dataDir: ctx.dataDir,
             state: function () {
                 return {
                     slots: S.BUILTIN.map(function (p, i) { return { id: p.id, name: S.PATTERNS[i].name, code: codes[p.id] || null }; }),
@@ -559,18 +552,19 @@ mgu.run({
             if (phone.on) {
                 drawQr(cv, qx, qy, box, phone.url);
                 cv.text('Scan with your phone', tx, 118, 26, t.text, { font: 'bold' });
-                var onHotspot = phone.host !== Phone.WIFI_ADDR;     // the head unit joined the phone's hotspot
-                [onHotspot ? '1   Use the phone whose hotspot the car is on' : '1   Join the car\'s Wi-Fi on the phone', '2   Scan this QR code', '3   Make a pattern, then Send to car'].forEach(function (s, i) {
+                ['1   Scan this QR code with your phone', '2   Make a pattern, then Send to car', '3   The car takes it in a few seconds'].forEach(function (s, i) {
                     cv.text(s, tx, 162 + i * 36, 19, t.text);
                 });
-                cv.text(fit(cv, (phone.hosts.length ? phone.hosts : [phone.host]).map(function (h) { return h + ':' + PHONE_PORT; }).join('   '), 16, 520), tx, 290, 16, t.dim);
+                // through the relay, over the car's internet (mgu-uplink on your phone's hotspot)
+                var st = phone.error ? [phone.error, t.warn] : phone.online ? [phone.phoneOpen ? 'Car online - phone connected' : 'Car online - waiting for the phone', '#2fd27a'] : ['Reaching the relay...', t.dim];
+                cv.text(fit(cv, st[0], 16, 520), tx, 290, 16, st[1]);
                 cv.text('A new code each time; off after 15 min unused', tx, 316, 16, t.dim);
                 button(cv, t, tx, 340, 220, 48, 'TURN OFF', 'ghost', 18, function () { phone.stop(); note = 'Phone access off'; changed(); });
             } else {
                 cv.roundRect(qx, qy, box, box, 12, withAlpha(t.text, 0.05));
                 cv.text('Off', qx + box / 2, qy + box / 2 + 10, 28, withAlpha(t.dim, 0.7), { align: 'center', font: 'bold' });
                 cv.text('Make patterns on your phone', tx, 118, 26, t.text, { font: 'bold' });
-                ['Turn phone access on and scan the QR code', 'with your phone on the car\'s Wi-Fi. Your', 'patterns take the place of built-in ones.'].forEach(function (s, i) {
+                ['Turn phone access on and scan the QR code.', 'The car needs internet (mgu-uplink on your', 'phone\'s hotspot). Or use ENTER CODE.'].forEach(function (s, i) {
                     cv.text(s, tx, 162 + i * 30, 19, t.dim);
                 });
                 if (phone.error) cv.text(fit(cv, phone.error, 17, 560), tx, 270, 17, t.warn);

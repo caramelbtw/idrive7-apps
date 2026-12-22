@@ -46,3 +46,9 @@ kit/tools/.font-cache/
 /kit/renderd/core
 /apps/zf8hp/data/
 egs-snapshot*.json
+# never commit: local settings and credentials (kit/tools/check_secrets.py checks this on every commit)
+*.local.js
+.dev.vars*
+.env
+.env.*
+.wrangler/

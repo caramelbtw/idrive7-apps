@@ -28,7 +28,9 @@ the whole app with a simulated car and a simulated phone.
 - Root SSH access to the head unit, and BMW's app SDK extracted from your own unit: the same as for every app in
   this repository, see the [install guide](install.md#what-you-need).
 - Python 3.6+ and Node.js 14+ on your PC.
-- For your own patterns: a phone that can join the car's Wi-Fi.
+- For your own patterns from your phone: the [LightShow relay](../relay/lightshow/README.md) set up once, and
+  **mgu-uplink** from the [MGU Store](https://github.com/robertnisipeanu/mgu-store) so the car has internet through
+  your phone's hotspot. Without them, type codes on the car with **ENTER CODE**.
 
 ## Install
 
@@ -91,10 +93,9 @@ Any of the eight patterns can be replaced by one you make. You build it on your 
 
 **1. Turn on phone access.** Open **Custom** and tap **TURN ON**. A QR code appears.
 
-**2. Put your phone on the car's Wi-Fi.** This is the head unit's own Wi-Fi network, the one wireless CarPlay and
-Android Auto use. If your car has the Wi-Fi hotspot, its network name and password are in the iDrive's Wi-Fi
-hotspot settings. Phone access only works over this network: the phone and the car have to be on it together. No
-internet is needed. Some phones warn that the network has no internet; tell them to stay connected.
+**2. Check the car is online.** Under the QR code Custom shows **Car online** once the car reaches the relay. The
+car gets internet from mgu-uplink (MGU Store) joined to your phone's hotspot. The phone uses its own mobile data,
+so it doesn't need to join any car network.
 
 **3. Scan the QR code** with the phone's camera and open the link. The page shows **Connected to the car**.
 
@@ -159,11 +160,12 @@ outputs names (Rename), and pick a colour theme.
 
 | What you see | What to do |
 |---|---|
-| **Car Wi-Fi not found** on Custom | The head unit's Wi-Fi is off. Turn on the Wi-Fi hotspot, or connect wireless CarPlay / Android Auto once, then TURN ON again. |
-| **Could not listen on ...** on Custom | The head unit didn't let LightShow start its page. Turn phone access off and on again, then restart the app. Opening it from a laptop on the same Wi-Fi shows whether the network is the problem. |
-| The phone can't open the page | Check that the phone is on the car's Wi-Fi, not mobile data or another network. Some phones need mobile data turned off to reach a network without internet. |
-| **Phone access was turned off or restarted** on the phone | Each TURN ON makes a new QR code: scan the new one. |
-| **Too many tries: wait a minute** | The phone sent too many wrong codes. Wait a minute and scan the QR code again. |
+| **Phone access needs the LightShow relay set up** on Custom | This build has no relay address: see [relay/lightshow](../relay/lightshow/README.md), then build and install again. |
+| **No internet** on Custom | The car isn't online. Install mgu-uplink from the MGU Store and join it to your phone's hotspot, then reinstall LightShow so it gets internet. |
+| **Relay: ...** under the QR code | The car is online but can't reach the relay: check `relay_host.local.js` and that the relay is deployed. |
+| **The car is offline** on the phone | Phone access is off, or the car lost internet. Turn it on again on Custom and scan the new QR code. |
+| **The car has not picked it up** on the phone | The car stopped posting while you sent. Check Custom shows **Car online**, then send again. |
+| **This QR code is not in use** on the phone | Each TURN ON makes a new QR code: scan the new one. |
 | **Check the code: a character is wrong** | A character of a code was mistyped. Check it against the original. |
 | A pattern doesn't play on the car | Check Setup: Light functions must be Ready. |
 | **This car has no output ...** when sending | The pattern uses an output number this car's body controller doesn't have. |

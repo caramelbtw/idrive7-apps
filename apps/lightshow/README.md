@@ -66,8 +66,10 @@ phone size.</td>
 
 Any of the eight slots can play a pattern of your own, made on your phone (the [guide](../../docs/lightshow-guide.md#make-your-own-patterns-on-your-phone) goes through it step by step):
 
-1. On **Custom**, tap **Turn on** under Phone access. A QR code appears.
-2. Join the car's Wi-Fi on your phone (the hotspot wireless CarPlay / Android Auto use), then scan the code.
+1. On **Custom**, tap **Turn on** under Phone access. A QR code appears. This needs the
+   [LightShow relay](../../relay/lightshow/README.md) set up once, and the car on the internet through
+   mgu-uplink (MGU Store) on your phone's hotspot.
+2. Scan the code with your phone. The page opens on the phone's own mobile data.
 3. The page that opens is the pattern editor: pick a slot, tap lamps into steps (up to 3 lit together, or
    none for a dark step, up to 16 steps), set the step and flash times and play it on a simulated car.
 4. **Send to car.** It shows on the Strobe page with a MINE tag and on Custom under Your patterns, and stays
@@ -102,19 +104,21 @@ Without the car the same page works in any browser and only makes codes:
 **[open the pattern page](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-patterns.html)**
 ([docs/lightshow-patterns.html](../../docs/lightshow-patterns.html), written by `node apps/lightshow/phone_page.js`).
 
-Phone access, the way [mgu-store](https://github.com/robertnisipeanu/mgu-store) does its phone page:
+Phone access goes through the [LightShow relay](../../relay/lightshow/README.md), a small Cloudflare Worker,
+the way [idv7lol](https://github.com/ALMSTRA/idv7lol)'s online store works. The head unit's firewall lets
+nothing connect in to an app, so the car never serves the phone itself:
 
-- The app's own small web server listens only on Wi-Fi addresses, port 8471, and never on the car's internal
-  networks: the car's own Wi-Fi (172.16.222.97) and, when the head unit has joined your phone's hotspot, its
-  address on that hotspot (read from mgu-store's uplink status, or the Wi-Fi interface). The QR code shows the
-  hotspot address when there is one. It is off until you turn it on, and turns itself off after 15 minutes unused.
-- The QR code carries a new random access token each time (after the `#`, so it isn't sent to any site).
-  Requests without it are refused; after 10 wrong tokens in a minute an address is locked out for that minute.
+- The QR code opens `https://<your relay>/#<box>`, where `<box>` is 26 random characters, new each time.
+- While phone access is on the car posts to that box over mgu-store's internet (mgu-uplink, `app.json`
+  `"internet": true`) and takes what the phone sent: every 3 seconds while the phone page is open, every 15
+  while it isn't. It is off until you turn it on, and turns itself off after 15 minutes without anything
+  from the phone.
 - The phone can only read the slots, put a pattern code in a slot or put the built-in back. It can't switch any
-  lamp or start the strobe, and the car checks every code against the same limits as its own patterns
-  (flash at most 500 ms, step 100 to 250 ms, up to 3 lamps together).
-- Plain HTTP on the car's own Wi-Fi: anyone on that Wi-Fi who has the QR code's token can change your patterns
-  while it is on. Turn it off when you're done.
+  lamp or start the strobe, and the car checks every code exactly as **ENTER CODE** does, against the same
+  limits as its own patterns (flash at most 500 ms, step 100 to 250 ms, up to 3 lamps together).
+- Anyone who has the QR code can change your patterns while phone access is on. Turn it off when you're done.
+- The relay's address stays out of the repository, in `relay_host.local.js` (git-ignored, and checked by
+  `kit/tools/check_secrets.py`).
 
 Speed scales both the flash length and the step. Every flash is at most 500 ms and the gap between flashes stays under 500 ms; the head unit's transport takes about 200 ms per request, so no step is faster than that.
 
@@ -164,8 +168,9 @@ Patterns use the same commands for their output lamps (see [Body controller outp
 | `main.js` | The app: pages, drawing, input |
 | `strobe.js` | Patterns, timing, strobe engine, manual outputs |
 | `code.js` | Pattern codes: a pattern as capital letters and digits, with check characters |
-| `phone.js` | Phone access: the web server on the car's Wi-Fi, with the QR code's token |
-| `phone_page.js` | The page the phone opens (also written out as docs/lightshow-patterns.html) |
+| `phone.js` | Phone access through the relay (its host from `relay_host.local.js`, never committed) |
+| `net.js` | HTTPS over mgu-store's uplink: the lease, DNS at its servers, certificate check |
+| `phone_page.js` | The page the phone opens (written out as relay/lightshow/page.html and docs/lightshow-patterns.html) |
 | `qr.js` | QR codes for the Custom page |
 | `link.js` | Diagnostic link with an allowlist of services and DIDs |
 | `app.json` | App manifest |
