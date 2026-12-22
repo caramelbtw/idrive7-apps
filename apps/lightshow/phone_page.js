@@ -478,8 +478,8 @@ $('send').onclick = async function () {
   if (!code) return;
   $('send').disabled = true; sendSay('Sending...');
   var r = await api('apply', { code: code });
-  if (r.ok) { delete edits[cur]; persist(); sendSay('On the car: ' + r.name + ' plays it now. Pick it on the Strobe page.', 'ok'); }
-  else sendSay(r.error || 'The car did not take it', 'crit');
+  if (r.ok) { delete edits[cur]; persist(); sendSay('Sent to car successfully', 'ok'); }
+  else sendSay('Failed (' + (r.error || 'the car did not take it') + ')', 'crit');
   await refresh();
 };
 $('copy').onclick = async function () {
