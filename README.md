@@ -115,8 +115,9 @@ default; metric and UK with one setting, or each unit on its own.
 It stays above BMW's speed and the navigation arrow and leaves the cluster alone, so Waze on the cluster keeps
 working. It also warns of a hot or cold engine. It only reads from the car.
 
-**Not yet tried on a car.** It needs the HUD client from [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps)
-(MPL-2.0), copied in before building.
+**Not yet tried on a car.** It draws on the HUD through the cluster-render service, which Waze on the cluster
+also uses. The service's client from [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps)
+(MPL-2.0) comes with the app.
 
 <table>
 <tr>

@@ -268,6 +268,78 @@ test('the frame only changes when what it shows changes', () => {
     assert.strictEqual(a.key, b.key);
 });
 
+/* ---------- through the real HUD client, to a fake cluster-render ---------- */
+test('frames reach the HUD: whole first, then only changed rects, as the client wants them', async () => {
+    const net = require('net'), os = require('os');
+    const { HudOut } = require(path.join(APP, 'hud_out'));
+    const sock = process.platform === 'win32' ? '\\\\.\\pipe\\apexhud-test-' + process.pid : path.join(os.tmpdir(), 'apexhud-test-' + process.pid + '.sock');
+    try { fs.unlinkSync(sock); } catch (e) { /* none */ }
+    const W = hud.W, H = hud.H, seen = { layers: [], frames: 0, rectFrames: 0 };
+    let image = null, gotFrame = null;
+    const server = net.createServer((c) => {
+        let buf = Buffer.alloc(0);
+        c.on('data', (d) => {
+            buf = Buffer.concat([buf, d]);
+            while (buf.length >= 5 && buf.length >= 4 + buf.readUInt32LE(0)) {
+                const len = buf.readUInt32LE(0), type = buf[4], body = buf.slice(5, 4 + len);
+                buf = buf.slice(4 + len);
+                if (type === 0x4a) {
+                    const m = JSON.parse(body.toString('utf8'));
+                    if (m.op === 'hello') {
+                        const r = Buffer.from(JSON.stringify({ ev: 'hello', backend: 'fake', targets: 'hud' }));
+                        const h = Buffer.alloc(5); h.writeUInt32LE(r.length + 1, 0); h[4] = 0x4a;
+                        c.write(Buffer.concat([h, r]));
+                    } else if (m.op === 'layer') seen.layers.push(m);
+                } else if (type === 0x46) {
+                    const n = body.readUInt16LE(12);
+                    let off = 14 + n * 8;
+                    if (!n) { image = Buffer.from(body.slice(off)); } else {
+                        seen.rectFrames++;
+                        for (let i = 0; i < n; i++) {
+                            const x = body.readUInt16LE(14 + i * 8), y = body.readUInt16LE(16 + i * 8), w = body.readUInt16LE(18 + i * 8), h = body.readUInt16LE(20 + i * 8);
+                            for (let j = 0; j < h; j++) { body.copy(image, ((y + j) * W + x) * 4, off, off + w * 4); off += w * 4; }
+                        }
+                    }
+                    seen.frames++;
+                    if (gotFrame) gotFrame();
+                }
+            }
+        });
+    });
+    await new Promise((ok) => server.listen(sock, ok));
+    const quiet = { info() {}, warn() {}, error() {} };
+    const out = new HudOut({ spec: { id: 'apexhud', config: { socketPath: sock } } }, quiet, W, H);
+    const waitFrame = () => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('no frame reached the HUD; status: ' + out.status)), 3000); gotFrame = () => { clearTimeout(t); gotFrame = null; ok(); }; });
+    try {
+        await new Promise((ok, no) => { const t = setTimeout(() => no(new Error('never connected: ' + out.status)), 3000); out.cr.once('ready', () => { clearTimeout(t); ok(); }); });
+        assert.ok(/^Connected/.test(out.status), out.status);
+        assert.strictEqual(seen.layers.length, 1);
+        assert.strictEqual(seen.layers[0].target, 'hud');
+        assert.strictEqual(seen.layers[0].class, 'content');
+        const S = settings();
+        const a = frameOf(hud.model(SNAP, S, { mode: 'sport' })).d;          // a plain Uint8Array, as the canvas gives it
+        assert.ok(!Buffer.isBuffer(a));
+        let f = waitFrame(); out.push(a); await f;
+        assert.ok(image && image.equals(Buffer.from(a.buffer, a.byteOffset, a.byteLength)), 'whole frame arrives as drawn');
+        const b = frameOf(hud.model(Object.assign({}, SNAP, { gear: 4 }), S, { mode: 'sport' })).d;
+        f = waitFrame(); out.push(b); await f;
+        assert.strictEqual(seen.rectFrames, 1, 'second frame sent as changed rects');
+        assert.ok(image.equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength)), 'changed rects put back give the new frame');
+        assert.strictEqual(out.frames, 2);
+    } finally {
+        out.cr.close();
+        await new Promise((ok) => server.close(ok));
+    }
+});
+
+test('status says when cluster-render is not there', () => {
+    const { HudOut } = require(path.join(APP, 'hud_out'));
+    const quiet = { info() {}, warn() {}, error() {} };
+    const out = new HudOut({ spec: { id: 'apexhud', config: { socketPath: path.join(ROOT, 'no-such-dir', 'render.sock') } } }, quiet, hud.W, hud.H);
+    out.cr.close();
+    assert.strictEqual(out.status, 'cluster-render is not installed or not running');
+});
+
 /* ---------- pictures ---------- */
 function picture(m, theme, file) {
     const k = 1, cv = new Canvas(800, 480);

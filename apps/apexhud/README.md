@@ -68,11 +68,12 @@ For each drive mode, **Show in ...** picks any of the three screens, or nothing.
 
 ## What it needs
 
-- **The cluster-render service** on the head unit. It is installed separately; this kit doesn't include it.
-- **Its client, `cluster_render_client.js`** (MPL-2.0, from
+- **The cluster-render service** on the head unit. It is installed separately and this kit doesn't include
+  it. Waze on the cluster runs on it, so if Waze shows there, it is already installed. Without it, the app
+  runs, shows the HUD on the head unit's screen only, and its HUD line reads "cluster-render is not
+  installed or not running".
+- **Its client, `cluster_render_client.js`**, comes with the app (MPL-2.0, Robert Nisipeanu, from
   [robertnisipeanu/idrive-apps](https://github.com/robertnisipeanu/idrive-apps), `native/cluster-render`).
-  Copy it into this folder before building, keeping its licence header. Without it, the app runs and shows
-  the HUD on the head unit's screen only.
 
 ## Where the values come from
 

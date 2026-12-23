@@ -2,7 +2,7 @@
   "id": "apexhud",
   "title": "Apex HUD",
   "description": "Your own head-up display: rev bar, gear, temperatures, boost, range and fuel use per drive mode, in US or metric units",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "custom",
   "loggingId": "OAB2",
   "iconGlyph": "Apex",

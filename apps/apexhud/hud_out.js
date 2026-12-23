@@ -2,10 +2,10 @@
 /**
  * hud_out.js - puts the HUD frame on the windshield through the cluster-render service.
  *
- * The service and its client are not part of this kit: the client (cluster_render_client.js, MPL-2.0,
- * from robertnisipeanu/idrive-apps, native/cluster-render) is copied into this app's folder before the
- * build; the service is installed on the head unit separately. Without either, the app still runs and
- * shows the HUD on the head unit's screen only (status says why).
+ * The client (cluster_render_client.js, MPL-2.0, Robert Nisipeanu) ships in this app's folder; the
+ * cluster-render service itself is installed on the head unit separately (it comes with Waze on the
+ * cluster, or through mgu-deploy). Without it the app still runs and shows the HUD on the head unit's
+ * screen only (status says why).
  *
  * One image layer on target 'hud', klass 'content', never 'exclusive' (that would hide the Android Auto /
  * CarPlay picture under it). Only what changed is sent: the frame is compared with the last one in tiles,
@@ -14,17 +14,28 @@
  *
  *   const out = new HudOut(ctx, log);
  *   out.place(x, y)          where the layer sits on the HUD's 800 x 480
- *   out.push(rgba)           a W x H RGBA frame (Uint8Array), sends what changed
+ *   out.push(rgba)           a W x H RGBA frame (Uint8Array or Buffer), sends what changed
  *   out.show(on)             layer visible or not
  *   out.status               text for the head unit's page
  */
+const fs = require('fs');
 const { HudClaim } = require('./kit/hud_claim');
 
 const TILE_W = 46, TILE_H = 40;          // 12 x 7 tiles over 552 x 280
 const MAX_RECTS = 16;
 
 let ClusterRender = null, loadError = '';
-try { ClusterRender = require('./cluster_render_client').ClusterRender; } catch (e) { loadError = String(e && e.message || e); }
+let DEFAULT_PATH = '/dev/shm/cluster-render/render.sock';
+try {
+    const m = require('./cluster_render_client');
+    ClusterRender = m.ClusterRender;
+    if (m.DEFAULT_PATH) DEFAULT_PATH = m.DEFAULT_PATH;
+} catch (e) { loadError = String(e && e.message || e); }
+
+/** The client copies from its argument with Buffer#copy: a plain Uint8Array has no copy(). Same memory, no copy here. */
+function asBuffer(px) {
+    return Buffer.isBuffer(px) ? px : Buffer.from(px.buffer, px.byteOffset, px.byteLength);
+}
 
 class HudOut {
     constructor(ctx, log, w, h) {
@@ -33,14 +44,17 @@ class HudOut {
         this.state = ''; this.target = ''; this.sentBytes = 0; this.frames = 0;
         this.claim = null;
         try { this.claim = new HudClaim(ctx.spec.id, log); } catch (e) { log.warn('hud claim: ' + e); }
-        if (!ClusterRender) { this.status = 'No HUD client: copy cluster_render_client.js into apps/apexhud'; log.warn('hud: ' + loadError); return; }
+        if (!ClusterRender) { this.status = 'HUD client missing from the app (' + loadError + ')'; log.warn('hud: ' + loadError); return; }
         const cfg = ctx.spec.config || {};
         const sock = process.env.HUD_CLUSTER_SOCKET || cfg.socketPath;
         this.area = cfg.hudArea || [124, 100, w, h];
-        this.status = 'Connecting to cluster-render...';
+        this.sock = sock || DEFAULT_PATH;
+        this.status = this.serviceThere() ? 'Connecting to cluster-render...' : 'cluster-render is not installed or not running';
         const cr = this.cr = new ClusterRender(ctx.spec.id, sock || undefined);
         cr.on('ready', () => { this.status = 'Connected (' + cr.backend + ')'; this.prev = null; log.info('hud: connected, targets ' + JSON.stringify(cr.targets)); });
-        cr.on('disconnected', () => { this.status = 'cluster-render went away, retrying'; });
+        cr.on('disconnected', () => {
+            this.status = this.serviceThere() ? 'cluster-render went away, retrying' : 'cluster-render is not installed or not running';
+        });
         cr.on('layer', (ref, state, reason) => { if (ref === this.ref) { this.state = state; log.info('hud layer ' + state + (reason ? ' (' + reason + ')' : '')); } });
         cr.on('target', (t, state, holder, reason) => { if (t === 'hud') { this.target = state + (holder ? ' behind ' + holder : ''); log.info('hud target ' + this.target + (reason ? ' (' + reason + ')' : '')); } });
         cr.on('refused', (op, ref, reason) => { this.status = 'Refused: ' + op + ' ' + (reason || ''); log.warn('hud refused ' + op + ' ' + ref + ': ' + reason); });
@@ -51,6 +65,9 @@ class HudOut {
     }
 
     get connected() { return !!(this.cr && this.cr.ready && this.ref); }
+
+    /** The service's socket file exists (EVAHUD's check: without it the client only retries forever). */
+    serviceThere() { try { fs.statSync(this.sock); return true; } catch (e) { return false; } }
 
     place(x, y) { if (this.cr && this.ref) this.cr.set(this.ref, { x, y }); }
 
@@ -69,14 +86,16 @@ class HudOut {
         if (!this.cr || !this.ref) return;
         const rects = this.prev ? diff(this.prev, px, this.w, this.h) : null;
         if (rects && !rects.length) return;
+        let ok;
         if (!rects || rects.length > MAX_RECTS) {
-            this.cr.pixels(this.ref, null, px);
+            ok = this.cr.pixels(this.ref, null, asBuffer(px));
             this.sentBytes += px.length;
         } else {
             const buf = pack(px, this.w, rects);
-            this.cr.pixels(this.ref, rects, buf);
+            ok = this.cr.pixels(this.ref, rects, buf);
             this.sentBytes += buf.length;
         }
+        if (!ok) { this.status = 'HUD client refused the frame (size ' + px.length + ')'; this.prev = null; return; }
         this.frames++;
         this.prev = Uint8Array.from(px);
     }
@@ -110,7 +129,7 @@ function tileDiffers(a, b, w, x, y, tw, th) {
 function pack(px, w, rects) {
     let n = 0;
     rects.forEach((r) => { n += r.w * r.h * 4; });
-    const out = new Uint8Array(n);
+    const out = Buffer.alloc(n);
     let o = 0;
     for (const r of rects) {
         for (let j = r.y; j < r.y + r.h; j++) {
@@ -122,4 +141,4 @@ function pack(px, w, rects) {
     return out;
 }
 
-module.exports = { HudOut, diff, pack };
+module.exports = { HudOut, diff, pack, asBuffer };
