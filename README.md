@@ -52,6 +52,9 @@ the pattern, send it. For private property only.
 
 ## Blackout
 
+> **Work in progress** — BDC output control is being tested on-car. The app installs and runs, but the
+> blackout sequence may not yet switch all lights on every BDC variant.
+
 <p align="center">
   <img src="docs/screens/blackout-1-idle.png" alt="Blackout idle: a single BLACKOUT button in the center of the screen" width="100%">
 </p>

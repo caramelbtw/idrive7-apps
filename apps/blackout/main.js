@@ -75,6 +75,7 @@ mgu.run({
         // blackout state
         var blacked = false;
         var controlledOff = {};
+        var controlledOn = {};
         var kombiOff = false;
         var roofClosed = false;
         var bdcSession = false;
@@ -155,8 +156,6 @@ mgu.run({
         async function engage() {
             if (blacked || phase !== 'ready') return;
             note = ''; engagePhase = 'bdc'; engageCount = 0;
-            // outputs + kombi + roof
-            engageTotal = allOutputs.length + 1 + (fzdReady ? 1 : 0);
             changed();
 
             // open BDC extended session
@@ -170,11 +169,33 @@ mgu.run({
                 if (kombiSession) diagLink.ask(KOMBI, 0x3E, [0x00]).catch(noop);
             }, 2000);
 
-            // force every BDC output OFF
-            for (var i = 0; i < allOutputs.length; i++) {
-                var elem = allOutputs[i];
-                var ok = await diagLink.ioControl(BDC, ioDid, elem, false).catch(function () { return false; });
-                if (ok) controlledOff[elem] = true;
+            // read which outputs are currently on
+            var st = await diagLink.readDid(BDC, statusDid).catch(function () { return null; });
+            var activeOutputs = [];
+            if (st) {
+                for (var a = 0; a < allOutputs.length; a++) {
+                    var idx = allOutputs[a];
+                    if (idx < st.length && st[idx] !== 0x00) activeOutputs.push(idx);
+                }
+            } else {
+                activeOutputs = allOutputs.slice();
+            }
+            engageTotal = activeOutputs.length + 1 + (fzdReady ? 1 : 0);
+            changed();
+
+            // take control of each active output: claim it ON (proven to work),
+            // then set it OFF while we hold control
+            for (var i = 0; i < activeOutputs.length; i++) {
+                var elem = activeOutputs[i];
+                var claimed = await diagLink.ioControl(BDC, ioDid, elem, true).catch(function () { return false; });
+                if (claimed) {
+                    var off = await diagLink.ioControl(BDC, ioDid, elem, false).catch(function () { return false; });
+                    if (off) {
+                        controlledOff[elem] = true;
+                    } else {
+                        controlledOn[elem] = true;
+                    }
+                }
                 engageCount++;
                 changed();
             }
@@ -217,12 +238,14 @@ mgu.run({
             blacked = true;
             engagePhase = 'done';
             pulseStart = Date.now();
-            var ct = Object.keys(controlledOff).length;
+            var ctOff = Object.keys(controlledOff).length;
+            var ctOn = Object.keys(controlledOn).length;
+            var ct = ctOff + ctOn;
             var parts = [ct + ' light' + (ct !== 1 ? 's' : '')];
             if (kombiOff) parts.push('dashboard');
             if (roofClosed) parts.push('sunroof closed');
             note = parts.join(' + ') + ' blacked out';
-            log.info('blackout engaged: ' + ct + ' BDC outputs, KOMBI ' + (kombiOff ? 'off' : 'skipped') + ', roof ' + (roofClosed ? 'closed' : 'skipped'));
+            log.info('blackout engaged: ' + ctOff + ' off + ' + ctOn + ' held, KOMBI ' + (kombiOff ? 'off' : 'skipped') + ', roof ' + (roofClosed ? 'closed' : 'skipped'));
             changed();
         }
 
@@ -231,8 +254,9 @@ mgu.run({
             engagePhase = '';
 
             // restore BDC outputs (lights go back to normal)
-            var els = Object.keys(controlledOff).map(Number);
+            var els = Object.keys(controlledOff).concat(Object.keys(controlledOn)).map(Number);
             controlledOff = {};
+            controlledOn = {};
             if (bdcSession) {
                 for (var i = 0; i < els.length; i++) {
                     await diagLink.ioReturn(BDC, ioDid, els[i]).catch(noop);
@@ -295,9 +319,11 @@ mgu.run({
                 cv.arc(cx, cy - 20, 130, 140, 0, 360, ringC);
                 cv.arc(cx, cy - 20, 0, 128, 0, 360, t.bg);
 
-                var ct = Object.keys(controlledOff).length;
+                var ctOff = Object.keys(controlledOff).length;
+                var ctOn = Object.keys(controlledOn).length;
+                var ct = ctOff + ctOn;
                 cv.text(String(ct), cx, cy - 4, 72, t.crit, { align: 'center', font: 'bold' });
-                cv.text('LIGHTS OFF', cx, cy + 40, 15, withAlpha(t.crit, 0.7), { align: 'center', spacing: 2 });
+                cv.text(ctOn > 0 ? 'LIGHTS HELD' : 'LIGHTS OFF', cx, cy + 40, 15, withAlpha(t.crit, 0.7), { align: 'center', spacing: 2 });
 
                 // status line: what else is blacked out
                 var extras = [];
@@ -411,8 +437,9 @@ mgu.run({
 
             cv.text('STATE', rx, 302, 15, t.dim, { font: 'bold', spacing: 1.5 });
             row2('Blackout', blacked ? 'ACTIVE' : 'Off', 338, blacked ? t.crit : null);
-            var ct = Object.keys(controlledOff).length;
-            row2('Outputs off', ct, 374, ct ? t.crit : null);
+            var ctOff2 = Object.keys(controlledOff).length;
+            var ctOn2 = Object.keys(controlledOn).length;
+            row2('Outputs controlled', ctOff2 + ctOn2 + (ctOn2 ? ' (' + ctOff2 + ' off, ' + ctOn2 + ' held)' : ''), 374, (ctOff2 + ctOn2) ? t.crit : null);
             row2('Dashboard', kombiOff ? 'Off' : 'Normal', 410, kombiOff ? t.crit : null);
             row2('Sunroof', roofClosed ? 'Closed' : '-', 446, roofClosed ? A : null);
         }
