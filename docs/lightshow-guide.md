@@ -64,7 +64,8 @@ Press the brake pedal once: the Brake pedal row should change to **Pressed - ove
 
 ## Play a light show
 
-1. On **Strobe**, tap a pattern, then a speed (2x is fastest, 0.5x slowest).
+1. On **Strobe**, tap a pattern, then a speed (2x is fastest, 0.5x slowest). **LAMPS** at the bottom shows the
+   lamps that pattern uses, outputs included, and lights each one as it flashes.
 2. **PREVIEW** plays it on the screen only, without the car. **PLAY** plays it on the car.
 3. You can change the pattern or the speed while it plays. **STOP** ends it at once: the last lamp goes out within
    half a second.
@@ -123,7 +124,8 @@ shows the real time.
 
 **7. Watch it.** **Play** under Watch it runs your pattern on the drawing of the car, at the car's real timing.
 
-**8. Send to car.** The button turns into **On the car**. Your pattern is now on the car's **Strobe** page with a
+**8. Send to car.** The phone says **Sent to car successfully** (or **Failed** and why), and the button turns
+into **On the car**. Your pattern is now on the car's **Strobe** page with a
 **MINE** tag, and on **Custom** under Your patterns. Pick it on Strobe and press PLAY.
 
 **9. Turn phone access off** on Custom when you're done. It also turns itself off after 15 minutes without use.

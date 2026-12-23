@@ -8,7 +8,7 @@ shows that the light shows will run on that car.
 
 <p align="center">
   <img src="../../docs/screens/lightshow-strobe.gif" alt="LightShow playing Whiteout, switching to 1.5x, pausing for the brake pedal, then playing Chaos" width="100%"><br>
-  <sub>Whiteout (fogs, brake, both corners) at 1x and 1.5x, the brake pedal pausing it (BRAKE badge), then a live switch to Chaos. Recorded from the app with a simulated car (about 200 ms per light command, as on the real link).</sub>
+  <sub>Whiteout (fogs, brake, both corners) at 1x and 1.5x, the brake pedal pausing it (BRAKE badge), then a live switch to Chaos, which uses every lamp. Lamps shows only the selected pattern's lamps. Recorded from the app with a simulated car (about 200 ms per light command, as on the real link).</sub>
 </p>
 
 **[Open the interactive preview](https://htmlpreview.github.io/?https://github.com/caramelbtw/idrive7-apps/blob/main/docs/lightshow-preview.html)**:
@@ -21,7 +21,7 @@ your phone, pattern codes and troubleshooting, step by step.
 
 <table>
 <tr>
-<td width="50%"><img src="../../docs/screens/lightshow-2-braking.png" alt="Strobe page while braking"><br><b>Strobe</b>: patterns, speed, flash timing and the lamp strip; here paused by the brake pedal</td>
+<td width="50%"><img src="../../docs/screens/lightshow-2-braking.png" alt="Strobe page while braking"><br><b>Strobe</b>: patterns, speed, flash timing and the lamps the selected pattern uses; here Whiteout, paused by the brake pedal</td>
 <td width="50%"><img src="../../docs/screens/lightshow-3-manual.png" alt="Manual page"><br><b>Manual</b>: single BDC outputs, with Restore All</td>
 </tr>
 <tr>
@@ -44,7 +44,7 @@ phone size.</td>
 
 | Page | What it does |
 |------|-------------|
-| **Strobe** | Pick a pattern and speed, then Play. The lamp strip lights up as each flash is acknowledged. Preview runs the pattern on screen only. |
+| **Strobe** | Pick a pattern and speed, then Play. **Lamps** at the bottom shows just the lamps the selected pattern uses (one set by a code included, with its outputs), and lights each as its flash is acknowledged. Preview runs the pattern on screen only. |
 | **Manual** | Switch single BDC outputs on and off; Restore All hands them back to the car. |
 | **Custom** | Phone access: a QR code that opens the pattern page on your phone. Lists your patterns, each with Remove. |
 | **Setup** (gear, top right) | Connection, safety guards, theme, interior outputs on Manual, output names. |

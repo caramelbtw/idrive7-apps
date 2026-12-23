@@ -440,19 +440,19 @@ mgu.run({
             label(cv, t, 'LAMPS', X0, 438);
             var stx = statusText(t);
             cv.text(fit(cv, stx.s, 17, 900), X0 + XW, 438, 17, stx.c, { align: 'right' });
-            // every light function (the unused ones dim); a pattern with outputs shows just the lamps it uses
-            var used = S.lampsOf(pat), lg = 8;
-            var strip = used.some(function (l) { return PatternCode.outputOf(l); }) ? used : S.LAMPS;
+            // just the lamps the selected pattern uses (a code from ENTER CODE or the phone included, outputs too)
+            var strip = S.lampsOf(pat), lg = 8;
+            if (!strip.length) cv.text('This pattern switches no lamps', 800, 481, 18, t.dim, { align: 'center' });
             var lw = Math.min(133, Math.floor((XW - (strip.length - 1) * lg) / strip.length));
             var lx0 = X0 + (XW - (strip.length * lw + (strip.length - 1) * lg)) / 2;
             strip.forEach(function (l, j) {
-                var x = lx0 + j * (lw + lg), y = 450, held = l === 'brake' && brake.on, on = held || lit[l] > now, inPat = used.indexOf(l) >= 0;
+                var x = lx0 + j * (lw + lg), y = 450, held = l === 'brake' && brake.on, on = held || lit[l] > now;
                 var lc = held ? t.crit : A;     // the car's own brake lights, while the pedal is down
                 if (on) cv.strokeRoundRect(x - 3, y - 3, lw + 6, 56, 12, 3, withAlpha(lc, 0.45));
-                cv.roundRect(x, y, lw, 50, 9, on ? lc : inPat ? withAlpha(t.text, 0.1) : withAlpha(t.text, 0.035));
+                cv.roundRect(x, y, lw, 50, 9, on ? lc : withAlpha(t.text, 0.1));
                 var fs16 = lw >= 100 ? 16 : 13;
                 cv.text(fit(cv, lampName(l), fs16, lw - 10, { font: 'bold', spacing: 0.5 }), x + lw / 2, y + 31, fs16,
-                    on ? contrastOn(lc) : inPat ? t.text : withAlpha(t.dim, 0.5), { align: 'center', font: 'bold', spacing: 0.5 });
+                    on ? contrastOn(lc) : t.text, { align: 'center', font: 'bold', spacing: 0.5 });
             });
 
             if (guardsOff()) cv.text('GUARDS OFF', XR, 74, 15, t.crit, { align: 'right', font: 'bold', spacing: 1.5 });

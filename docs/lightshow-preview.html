@@ -248,12 +248,13 @@ function strobePage(T, A, now) {
   lab('LAMPS', 24, 438);
   const status = brake && playing ? ['Brake pedal pressed - strobe paused', WARN] : note ? [note, WARN] : ['BDC - ready', DIM];
   txt(status[0], 1176, 438, 17, status[1], 'width:400px;text-align:right');
-  // every light function (unused ones dim); a pattern with outputs shows just the lamps it uses
-  const u = lampsOf(PATS[sel]), strip = u.some(isOut) ? u : LAMPS;
+  // just the lamps the selected pattern uses (a code from ENTER CODE or the phone included, outputs too)
+  const strip = lampsOf(PATS[sel]);
+  if (!strip.length) txt('This pattern switches no lamps', 24, 481, 18, DIM, 'width:1552px;text-align:center');
   const lw = Math.min(133, Math.floor((1552 - (strip.length - 1) * 8) / strip.length)), lx0 = 24 + (1552 - (strip.length * lw + (strip.length - 1) * 8)) / 2;
   strip.forEach((l, j) => {
-    const x = lx0 + j * (lw + 8), held = l === 'brake' && brake, on = held || lit[l] > now, ip = u.includes(l), lc = held ? CRIT : A;
-    const d = el(`left:${x}px;top:450px;width:${lw}px;height:50px;border-radius:9px;background:${on ? lc : ip ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.035)'};color:${on ? contrast(lc) : ip ? '#fff' : wa(DIM, 0.5)};font-size:${lw >= 100 ? 16 : 13}px;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${on ? `outline:3px solid ${wa(lc, 0.45)};outline-offset:3px` : ''}`, lampName(l));
+    const x = lx0 + j * (lw + 8), held = l === 'brake' && brake, on = held || lit[l] > now, lc = held ? CRIT : A;
+    const d = el(`left:${x}px;top:450px;width:${lw}px;height:50px;border-radius:9px;background:${on ? lc : 'rgba(255,255,255,.1)'};color:${on ? contrast(lc) : '#fff'};font-size:${lw >= 100 ? 16 : 13}px;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${on ? `outline:3px solid ${wa(lc, 0.45)};outline-offset:3px` : ''}`, lampName(l));
     d.className = 'b';
   });
   if (guardsOff) txt('GUARDS OFF', 1320, 80, 15, CRIT, 'font-weight:600;letter-spacing:1.5px;width:200px;text-align:right');
